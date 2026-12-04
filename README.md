@@ -18,6 +18,17 @@ Design note (architecture, agents, models, languages): [DESIGN.md](DESIGN.md).
 | + | Feeds loaded: weather (8 districts) and latest prices (brief, 4 Dec) | Done, tested | [kisanvaani/feeds.py](kisanvaani/feeds.py) |
 | + | Price or order question answered from the tables (brief, 4 Dec 6 PM) | Done, tested | [kisanvaani/orchestrator.py](kisanvaani/orchestrator.py), [kisanvaani/agents/](kisanvaani/agents/) |
 
+## Assumptions
+These are the points where the brief or data was unclear, and what I decided (the brief says to record these here).
+
+1. **"Now" is fixed at 1 Dec 2026, 21:30 IST**, as the data pack README says. "Today" means 1 Dec. Prices, delivery dates and feed freshness are all judged against this time, not the real clock.
+2. **The 2026 drip circular replaces the 2025 one.** The 2025 scan is OCR'd and stored, but search never returns it unless asked to explicitly. Source: `manifest.csv` (`superseded_by`) and `schemes.csv`.
+3. **Prices are answered from the `mandi_prices` table**, as the 4 Dec checkpoint asks. Where the price feed disagrees (Erode groundnut, data issue 7), the table is used for now. The feed and its stale flag will be used once the market agent reads feeds.
+4. **The farmer ID field stands in for login** until real login and roles are built (5 Dec). Only order questions need it, because prices are public. The ID only ever shows that farmer's own orders.
+5. **Telugu and Tamil questions are understood but answered in English for now.** Hindi, Marathi and English answers are in the farmer's language. Hinglish questions get Hindi answers.
+6. **Data is loaded as supplied, even where it looks wrong**, e.g. orders "delivered" after 1 Dec, or a wheat claim in kharif. Problems are listed under "Data issues". Where it matters, the answer points them out rather than silently changing the data.
+7. **Only the questions the checkpoint asks for are answered** (prices, procurement rate, own orders). Anything else gets "not supported yet" instead of a guess.
+
 ## Setup (Windows, PowerShell)
 
 Prerequisites: Docker Desktop, Python 3.12 with the project `.venv`, and Tesseract OCR installed at `C:\Program Files\Tesseract-OCR`, or on PATH.
