@@ -1,0 +1,18 @@
+# Versions installed in the project .venv (Python 3.12) at the 4 Dec checkpoint
+fastapi==0.165.1
+uvicorn==0.55.0
+streamlit==1.68.0
+requests==2.34.2
+pandas==3.1.2
+psycopg[binary]==3.3.9
+python-dotenv==1.2.4
+pydantic-settings==2.16.4
+pymupdf==2.2
+python-docx==1.2.0
+PyYAML==6.0.4
+pytesseract==0.3.13
+pillow==13.0.0
+chromadb==1.5.9
+sentence-transformers==6.3.0
+httpx==0.29.0
+pytest==9.2.0
