@@ -72,6 +72,15 @@ def test_invalid_farmer_id_rejected():
 
 
 def test_unsupported_question_is_not_guessed():
-    body = client.post("/ask", json={"question": "How do I treat turmeric leaf spot?", "language": "en"}).json()
+    body = client.post("/ask", json={"question": "Who will win the next election?", "language": "en"}).json()
     assert body["agent"] is None and body["sources"] == []
     assert "not supported" in body["answer"]
+
+
+def test_turmeric_question_is_escalated_not_guessed():
+    # Eval Q039: no turmeric guide in the knowledge base -> expert, never a dose.
+    # (Before the crop health agent this question got "not supported yet".)
+    q, body = _ask("Q039")
+    assert body["agent"] == "crop_health" and body["status"] == "escalated"
+    assert "expert" in body["answer"] and "dose" not in body["answer"].lower()
+    assert not any(s.get("table") == "dose_limits" for s in body["sources"])

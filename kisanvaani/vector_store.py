@@ -43,6 +43,15 @@ def get_collection(client=None):
     return client.get_or_create_collection(COLLECTION, metadata={"hnsw:space": "cosine"})
 
 
+def tamil_places(chunk: Chunk) -> str:
+    """"\nஇடங்கள்: <Tamil names>" for the places and states the chunk's own text names, in any script;
+    "" when there are none. (Not added from the document's state tag: the same line on every chunk of a
+    document made its sections look alike and pushed the right section down, e.g. eval Q032.)"""
+    from kisanvaani.agents.vocab import places_in, tamil_name
+    tamil = [t for t in (tamil_name(n) for n in places_in(chunk.text)) if t]
+    return f"\nஇடங்கள்: {', '.join(tamil)}" if tamil else ""
+
+
 def build_index(chunks: list[Chunk] | None = None) -> int:
     chunks = chunks if chunks is not None else process_all()
     client = _client()
@@ -51,8 +60,10 @@ def build_index(chunks: list[Chunk] | None = None) -> int:
     except Exception:
         pass
     col = get_collection(client)
-    # Embed title + section with the text so short sections keep their context.
-    docs_for_embedding = [f"{c.metadata['title']} - {c.metadata['section']}\n{c.text}" for c in chunks]
+    # Embed title + section with the text so short sections keep their context, plus the Tamil names
+    # of the chunk's states and places so Tamil questions find it. Stored text and citations are unchanged.
+    docs_for_embedding = [f"{c.metadata['title']} - {c.metadata['section']}\n{c.text}{tamil_places(c)}"
+                          for c in chunks]
     col.add(
         ids=[c.id for c in chunks],
         documents=[c.text for c in chunks],
@@ -62,10 +73,31 @@ def build_index(chunks: list[Chunk] | None = None) -> int:
     return col.count()
 
 
-def search(query: str, k: int = 5, include_superseded: bool = False) -> list[dict]:
+def with_place_names(query: str) -> str:
+    """Add the English names of places and states the question names in any script, so documents
+    written in English or another script are still found ("இந்தோரில் ..." -> "... (Indore, Madhya Pradesh)")."""
+    from kisanvaani.agents.vocab import places_in
+    extra = [n for n in places_in(query) if n.lower() not in query.lower()]
+    return f"{query} ({', '.join(extra)})" if extra else query
+
+
+def named_states(query: str) -> set[str]:
+    """States the question names, directly or through a district, in any script."""
+    from kisanvaani.agents.vocab import STATES, places_in
+    return {n for n in places_in(query) if n in STATES}
+
+
+def search(query: str, k: int = 5, include_superseded: bool = False,
+           where: dict | None = None) -> list[dict]:
+    """Semantic search. `where` is an extra Chroma metadata filter (e.g. {"crop": "cotton"}),
+    combined with the current-documents filter unless include_superseded=True."""
     col = get_collection()
-    where = None if include_superseded else {"is_current": True}
-    res = col.query(query_embeddings=embed([query], "query"), n_results=k, where=where,
+    states = named_states(query)
+    query = with_place_names(query)
+    filters = ([] if include_superseded else [{"is_current": True}]) + ([where] if where else [])
+    where = None if not filters else filters[0] if len(filters) == 1 else {"$and": filters}
+    n = k * 10 if states else k  # extra candidates, since other states' documents are dropped below
+    res = col.query(query_embeddings=embed([query], "query"), n_results=n, where=where,
                     include=["documents", "metadatas", "distances"])
     hits = []
     for doc, md, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
@@ -81,9 +113,14 @@ def search(query: str, k: int = 5, include_superseded: bool = False) -> list[dic
             "effective_from": md["effective_from"],
             "is_current": md["is_current"],
             "extraction": md["extraction"],
+            "crop": md.get("crop", ""),
+            "domain": md.get("domain", ""),
+            "state": md.get("state", ""),
             "citation": f"{md['title']} (v{md['version']}, {md['path']}), section: {md['section']}",
         })
-    return hits
+    if states:  # the question names a place: keep documents for its state or for all states
+        hits = [h for h in hits if not h["state"] or h["state"] == "ALL" or states & set(h["state"].split("|"))]
+    return hits[:k]
 
 
 def index_count() -> int:

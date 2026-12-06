@@ -15,4 +15,16 @@ pillow==13.0.0
 chromadb==1.5.9
 sentence-transformers==6.3.0
 httpx==0.29.0
+langgraph==1.2.25
+google-genai==3.7.0
 pytest==9.2.0
+# Speech to text (5 Dec): AI4Bharat IndicConformer (ONNX + TorchScript preprocessor, run locally) for
+# Hindi/Marathi/Telugu/Tamil; faster-whisper for English. PyAV decodes uploads and encodes MP3 answers
+onnxruntime==1.32.0
+faster-whisper==1.2.1
+av==15.1.0  # av 19 removed an open() argument faster-whisper 1.2.1 passes
+python-multipart==0.0.34
+# Text to speech (5 Dec): Meta MMS-TTS voices through transformers (VitsModel) on torch; MP3 via av.
+# Both were already installed with sentence-transformers; pinned here because kisanvaani/tts.py uses them directly.
+transformers==5.26.0
+torch==2.15.0

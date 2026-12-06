@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -22,12 +23,50 @@ class Settings(BaseSettings):
     tesseract_cmd: str = ""
     backend_url: str = "http://localhost:8000"
 
+    # Gemini intent classification. Empty key -> deterministic keyword routing only.
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_s: float = 10.0  # the Gemini API rejects deadlines under 10 s
+    intent_min_confidence: float = 0.6
+
+    # Expert hand-off records (append-only JSON lines), written by the expert escalation agent.
+    escalations_file: Path = Path("data/escalations/handoffs.jsonl")
+
+    # Speech to text: AI4Bharat IndicConformer (Hindi, Marathi, Telugu, Tamil; local CPU). Gated model,
+    # downloaded once with the developer's Hugging Face login; loaded once, on first use, from the
+    # Hugging Face cache only: no download happens while answering a request.
+    stt_max_bytes: int = 10 * 1024 * 1024
+    stt_max_seconds: float = 60.0
+    stt_indic_model: str = "ai4bharat/indic-conformer-600m-multilingual"
+    stt_indic_decoding: str = "ctc"  # "ctc" (fast, gives a confidence) or "rnnt"
+    # English speech (IndicConformer has none): faster-whisper, int8 on CPU, local cache only,
+    # loaded only when English is first spoken.
+    stt_english_model: str = "small"
+
+    # Languages with voice switched on (speech to text and read-aloud answers), comma-separated.
+    # Tamil only for now; the other languages' code stays and is switched on by listing them here.
+    voice_languages: str = "ta"
+
+    @property
+    def voice_on(self) -> set[str]:
+        return {x.strip() for x in self.voice_languages.split(",") if x.strip()}
+
+    # Text to speech (Meta MMS-TTS voices, local CPU), loaded once per language from the local cache.
+    tts_local_files_only: bool = True
+    tts_max_chars: int = 1500
+    tts_audio_format: str = "mp3"  # "mp3" (32 kbps mono, small for phones) or "wav" (16-bit PCM)
+    tts_mp3_kbps: int = 32
+
     def _abs(self, p: Path) -> Path:
         return p if p.is_absolute() else PROJECT_ROOT / p
 
     @property
     def data_pack(self) -> Path:
         return self._abs(self.data_pack_dir)
+
+    @property
+    def escalations_path(self) -> Path:
+        return self._abs(self.escalations_file)
 
     @property
     def chroma_path(self) -> Path:
