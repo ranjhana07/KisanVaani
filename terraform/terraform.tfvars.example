@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. No secret goes in this file.
+project_id = "your-gcp-project"
+region     = "asia-south1"
+image_tag  = "replace-with-the-commit-sha-ci-built"
+
+# After `gcloud secrets versions add gemini-api-key --data-file=-`
+gemini_key_ready = false

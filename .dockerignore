@@ -1,0 +1,13 @@
+# Build context: source and the data pack only.
+.venv/
+.git/
+.github/
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+.env
+data/chroma/
+data/escalations/
+reports/
+terraform/.terraform/
+*.log

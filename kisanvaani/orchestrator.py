@@ -3,6 +3,7 @@
     START -> classify_intent
       --(asks for someone else's data / role)--------> privacy ---------------------------> END
       --(market)-------------------------------------> market ----------------------------> END
+      --(sell_or_store: sell now or store?)----------> sell_or_store (market + supply + finance) -> END
       --(supply_chain.orders)------------------------> supply_chain.orders ---------------> END
       --(supply_chain)-------------------------------> supply_chain --(escalated)--> expert_escalation
       --(finance)------------------------------------> finance -------(escalated)--> expert_escalation
@@ -55,7 +56,7 @@ from langgraph.graph import END, START, StateGraph
 from kisanvaani import intent as intent_llm
 from kisanvaani import privacy, safety, weather
 from kisanvaani.agents import (crop_health, expert_escalation, finance, inputs_spraying, market, orders, schemes,
-                               supply_chain)
+                               sell_or_store, supply_chain)
 from kisanvaani.agents import weather as weather_agent
 from kisanvaani.agents.common import has
 from kisanvaani.config import get_settings
@@ -70,6 +71,7 @@ INPUTS = "inputs_spraying"
 WEATHER_AGENT = "weather"
 FINANCE = "finance"
 SCHEMES = "schemes"
+SELL_OR_STORE = "sell_or_store"
 EXPERT = "expert_escalation"
 UNSUPPORTED_INTENT = "unsupported"
 SAFETY = "safety_check"
@@ -77,14 +79,16 @@ WEATHER = "weather_check"
 PRIVACY = "privacy"
 Intent = intent_llm.Intent
 Status = Literal["ok", "unsupported", "needs_login", "needs_info", "escalated", "blocked", "refused", "error"]
-IntentSource = Literal["gemini", "keywords"]
+IntentSource = Literal["gemini", "keywords", "photo"]
 
 # Keyword fallback, checked in this order: orders first, so "order" beats "rate"; schemes
 # before finance, so "subsidy money" is schemes; finance before market, so "interest rate" is
 # finance; crop health and inputs after the record
 # agents, so existing price and order routing is unchanged.
 ROUTES: list[tuple[Intent, Callable[[str], bool]]] = [
-    (ORDERS, orders.can_handle), (SUPPLY, supply_chain.can_handle), (SCHEMES, schemes.can_handle),
+    # sell-or-store first: it needs the market, supply chain and finance agents together, and its
+    # question also matches each of them alone.
+    (SELL_OR_STORE, sell_or_store.can_handle), (ORDERS, orders.can_handle), (SUPPLY, supply_chain.can_handle), (SCHEMES, schemes.can_handle),
     (FINANCE, finance.can_handle), (MARKET, market.can_handle), (CROP_HEALTH, crop_health.can_handle),
     (INPUTS, safety.is_inputs_question), (WEATHER_AGENT, weather_agent.can_handle),
     (EXPERT, expert_escalation.can_handle)]
@@ -93,7 +97,7 @@ SAFETY_INTENTS = (CROP_HEALTH, INPUTS)
 # Agents after which a spraying answer gets the weather check.
 SPRAY_AGENTS = (CROP_HEALTH, INPUTS)
 # Intent -> graph node of its agent.
-AGENT_NODE = {MARKET: MARKET, ORDERS: ORDERS, SUPPLY: SUPPLY, CROP_HEALTH: CROP_HEALTH, INPUTS: INPUTS,
+AGENT_NODE = {SELL_OR_STORE: SELL_OR_STORE, MARKET: MARKET, ORDERS: ORDERS, SUPPLY: SUPPLY, CROP_HEALTH: CROP_HEALTH, INPUTS: INPUTS,
               WEATHER_AGENT: WEATHER_AGENT, FINANCE: FINANCE, SCHEMES: SCHEMES, EXPERT: EXPERT,
               UNSUPPORTED_INTENT: UNSUPPORTED_INTENT}
 # "Can I spray tomorrow?": a question about the day to spray, answered by the weather check.
@@ -135,6 +139,7 @@ class OrchestratorState(TypedDict, total=False):
     user_query: str
     language: str
     farmer_id: str | None
+    known_intent: Intent | None  # set by the caller when the input itself says what it is (a leaf photo)
     detected_intent: Intent
     intent_source: IntentSource
     intent_confidence: float | None
@@ -182,6 +187,10 @@ def keyword_intent(question: str) -> Intent:
 
 def classify_intent(state: OrchestratorState) -> dict[str, Any]:
     q = state["user_query"]
+    if state.get("known_intent"):
+        # Only classification is skipped: the privacy guard, the safety layer and routing all still run.
+        return {"detected_intent": state["known_intent"], "intent_source": "photo",
+                "intent_confidence": None, "detected_language": None, "reasoning_summary": None}
     # Only the question and UI language go to Gemini; it never sees or sets farmer_id.
     llm = intent_llm.classify(q, state["language"])
     if llm is not None and llm.confidence >= get_settings().intent_min_confidence:
@@ -308,6 +317,11 @@ def market_node(state: OrchestratorState) -> dict[str, Any]:
     return _run_agent(market, state, MARKET)
 
 
+def sell_or_store_node(state: OrchestratorState) -> dict[str, Any]:
+    """Cross-domain: asks the market, supply chain and finance agents for their facts."""
+    return _run_agent(sell_or_store, state, SELL_OR_STORE, state.get("farmer_id"))
+
+
 def crop_health_node(state: OrchestratorState) -> dict[str, Any]:
     # No farmer_id is passed: crop health answers use no farmer records.
     return _run_agent(crop_health, state, CROP_HEALTH)
@@ -370,12 +384,12 @@ def build_graph():
         PRIVACY: privacy_node, MARKET: market_node, ORDERS: orders_node, SUPPLY: supply_chain_node,
         CROP_HEALTH: crop_health_node, INPUTS: inputs_node, WEATHER_AGENT: weather_agent_node,
         FINANCE: finance_node, SCHEMES: schemes_node, EXPERT: expert_node, UNSUPPORTED_INTENT: unsupported_node,
-        SAFETY: safety_node, WEATHER: weather_node}
+        SAFETY: safety_node, WEATHER: weather_node, SELL_OR_STORE: sell_or_store_node}
     for name, fn in nodes.items():
         g.add_node(name, fn)
     g.add_edge(START, "classify_intent")
     entry = (PRIVACY, MARKET, ORDERS, SUPPLY, CROP_HEALTH, INPUTS, WEATHER_AGENT, FINANCE, SCHEMES, EXPERT,
-             UNSUPPORTED_INTENT, SAFETY)
+             UNSUPPORTED_INTENT, SAFETY, SELL_OR_STORE)
     g.add_conditional_edges("classify_intent", route, {n: n for n in entry})
     after_safety = (END, WEATHER, EXPERT, CROP_HEALTH, INPUTS, SUPPLY, FINANCE, SCHEMES, WEATHER_AGENT, MARKET,
                     ORDERS, UNSUPPORTED_INTENT)
@@ -383,7 +397,7 @@ def build_graph():
     for node in (CROP_HEALTH, INPUTS, SUPPLY, FINANCE, SCHEMES):
         g.add_conditional_edges(node, route_after_agent, {END: END, EXPERT: EXPERT, WEATHER: WEATHER})
     g.add_conditional_edges(EXPERT, route_after_expert, {END: END, WEATHER: WEATHER})
-    for node in (PRIVACY, MARKET, ORDERS, WEATHER_AGENT, UNSUPPORTED_INTENT, WEATHER):
+    for node in (PRIVACY, MARKET, ORDERS, WEATHER_AGENT, UNSUPPORTED_INTENT, WEATHER, SELL_OR_STORE):
         g.add_edge(node, END)
     return g.compile()
 
@@ -393,10 +407,27 @@ def get_graph():
     return build_graph()
 
 
-def ask(question: str, language: str = "en", farmer_id: str | None = None) -> dict:
+def ask(question: str, language: str = "en", farmer_id: str | None = None,
+        staff_id: str | None = None, known_intent: Intent | None = None) -> dict:
+    """known_intent: only for inputs that say what they are by themselves (photo.py passes
+    "crop_health" for a leaf photo). It replaces classification and nothing else."""
     lang = _lang(language)
+    if staff_id and not farmer_id:
+        # Staff roles (kisanvaani/roles.py): a field officer may act for a farmer in their own
+        # district named in the question; anyone else gets public answers or a scope refusal.
+        from kisanvaani import roles
+        try:
+            farmer_id, refused = roles.resolve(staff_id, question)
+        except Exception as e:  # staff table unreadable: fail closed, public answers only
+            log.warning("role lookup failed: %s", type(e).__name__)
+            farmer_id, refused = None, None
+        if refused:
+            return {"agent": "privacy", "answer": roles.refusal(lang), "sources": [],
+                    "status": "refused", "error": refused, "intent": None, "safety": None,
+                    "weather": None, "escalation": None}
     try:
-        final = get_graph().invoke({"user_query": question, "language": lang, "farmer_id": farmer_id})
+        final = get_graph().invoke({"user_query": question, "language": lang, "farmer_id": farmer_id,
+                                    "known_intent": known_intent})
     except Exception as e:  # graph-level failure: still answer, never raise
         log.exception("orchestrator graph failed")
         return {"agent": None, "answer": _pick(ERROR, lang), "sources": [],

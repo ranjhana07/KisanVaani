@@ -1,0 +1,3 @@
+# Frontend service: Streamlit only. It talks to the API service over HTTP and reads no database.
+streamlit==1.68.0
+requests==2.34.2

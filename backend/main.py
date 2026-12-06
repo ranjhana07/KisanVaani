@@ -15,11 +15,16 @@ only that farmer's own rows. No endpoint lists farmer records.
 
 Run:  uvicorn backend.main:app --port 8000
 """
+import logging
+import re
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from kisanvaani.db import check_database
+
+log = logging.getLogger(__name__)
 
 app = FastAPI(title="KisanVaani API", version="0.1.0-checkpoint")
 
@@ -51,10 +56,35 @@ class SearchRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=500)
     language: str = "en"
-    # Stand-in for login (planned for the 5 Dec checkpoint): the caller's farmer ID.
+    # Stand-in for login: the caller is a farmer (farmer_id) or a staff member (staff_id).
     farmer_id: str | None = Field(default=None, pattern=r"^F\d{4}$")
+    staff_id: str | None = Field(default=None, pattern=r"^S\d{3}$")
     # Also return the answer as speech (`audio`, `audio_error`). Text and sources are unchanged.
     speak: bool = False
+
+
+def _speech_service() -> str:
+    """Base URL of the speech microservice, or "" to run the models in this process."""
+    from kisanvaani.config import get_settings
+    return get_settings().speech_service_url.rstrip("/")
+
+
+SERVICE_DOWN = "The speech service is not reachable. Please type your question."
+
+
+def _speak_remote(url: str, text: str, language: str) -> dict:
+    """Ask the speech service to read the answer. It returns {audio, audio_error} as built below."""
+    import httpx
+
+    from kisanvaani.config import get_settings
+    try:
+        r = httpx.post(f"{url}/speak", json={"text": text, "language": language},
+                       timeout=get_settings().speech_service_timeout_s)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        log.warning("speech service /speak failed: %s", type(e).__name__)
+        return {"audio": None, "audio_error": {"code": "tts_unavailable", "message": SERVICE_DOWN}}
 
 
 def _speak(result: dict, language: str) -> dict:
@@ -68,6 +98,9 @@ def _speak(result: dict, language: str) -> dict:
     from kisanvaani.config import get_settings
     if {"hi-en": "hi"}.get(language, language) not in get_settings().voice_on:
         return {"audio": None, "audio_error": {"code": "voice_off", "message": VOICE_OFF}}
+    service = _speech_service()
+    if service:  # the models run in the speech service, not here
+        return _speak_remote(service, result.get("answer") or "", language)
     try:
         sp = tts.synthesize(result.get("answer") or "", language)
     except tts.TTSError as e:
@@ -85,11 +118,26 @@ def ask_question(req: AskRequest) -> dict:
     if req.language not in SUPPORTED_LANGUAGES:
         raise HTTPException(422, f"language must be one of {sorted(SUPPORTED_LANGUAGES)}")
     from kisanvaani.orchestrator import ask
-    result = ask(req.question, req.language, req.farmer_id)
+    result = ask(req.question, req.language, req.farmer_id, staff_id=req.staff_id)
     response = {"question": req.question, "language": req.language, **result}
     if req.speak:
         response.update(_speak(result, req.language))
     return response
+
+
+@app.post("/photo")
+def photo_question(photo: UploadFile = File(...), question: str = Form(""), language: str = Form("en"),
+                   farmer_id: str | None = Form(None)) -> dict:
+    """Leaf photo + question -> quality check, then the normal ask() path (see kisanvaani/photo.py).
+    A dark or blurry photo gets status "retake" with what to fix; the photo is never stored."""
+    if language not in SUPPORTED_LANGUAGES:
+        raise HTTPException(422, f"language must be one of {sorted(SUPPORTED_LANGUAGES)}")
+    if farmer_id is not None and not re.fullmatch(r"F\d{4}", farmer_id):
+        raise HTTPException(422, "farmer_id must look like F0001")
+    from kisanvaani import photo as photo_mod
+    data = photo.file.read(photo_mod.MAX_BYTES + 1)
+    return {"question": question, "language": language,
+            **photo_mod.diagnose(data, question, language, farmer_id)}
 
 
 @app.post("/transcribe")
@@ -101,6 +149,20 @@ def transcribe_audio(audio: UploadFile = File(...), language: str = Form(...)) -
         return JSONResponse({"error": "unsupported_language", "message": VOICE_OFF}, status_code=422)
     limit = speech.get_settings().stt_max_bytes
     data = audio.file.read(limit + 1)  # never read more than the limit + 1 byte
+    service = _speech_service()
+    if service:  # the models run in the speech service, not here
+        import httpx
+
+        from kisanvaani.config import get_settings
+        try:
+            r = httpx.post(f"{service}/transcribe", data={"language": language},
+                           files={"audio": (audio.filename or "audio", data,
+                                            audio.content_type or "application/octet-stream")},
+                           timeout=get_settings().speech_service_timeout_s)
+            return JSONResponse(r.json(), status_code=r.status_code)
+        except Exception as e:
+            log.warning("speech service /transcribe failed: %s", type(e).__name__)
+            return JSONResponse({"error": "stt_unavailable", "message": SERVICE_DOWN}, status_code=503)
     try:
         result = speech.transcribe(data, audio.filename, language)
     except speech.SpeechError as e:

@@ -29,7 +29,7 @@ from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, Literal
 
-from kisanvaani.agents.vocab import DISTRICTS, display, find
+from kisanvaani.agents.vocab import COMMODITIES, DISTRICTS, display, find
 from kisanvaani.feeds import NOW, FileFeedClient
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,12 @@ RAIN_PROB_LIMIT_PCT = 50   # Safety Policy §3
 RAIN_WINDOW_HOURS = 6      # Safety Policy §3, dose_limits.do_not_spray_if_rain_within_hours
 WIND_LIMIT_KMPH = 15       # Safety Policy §3
 POLICY = {"document": "knowledge/cooperative/pesticide_safety_policy.md", "section": "3. Weather"}
+# Crop guides that state the same two rules (no spraying with rain likely within 6 hours, none in
+# wind above 15 km/h); checked against the documents' text. The paddy guide has no such section.
+GUIDE_RULES = {
+    "cotton": {"document": "knowledge/crops/cotton_pest_guide_en.docx", "section": "3. Spraying rules"},
+    "soybean": {"document": "knowledge/crops/soybean_guide_hi.pdf", "section": "5. छिड़काव के नियम"},
+}
 
 Verdict = Literal["suitable", "unsuitable", "unverified"]
 
@@ -253,6 +259,10 @@ def check(question: str, farmer_id: str | None, client: FileFeedClient | None = 
     district, origin = resolve_district(question, farmer_id)
     result = assess(district, spray_day(question), client)
     result.district_from = origin
+    if POLICY in result.sources:  # the rules were applied: cite the crop's own guide where it states them
+        for crop in find(question, COMMODITIES):
+            if crop in GUIDE_RULES and GUIDE_RULES[crop] not in result.sources:
+                result.sources.append(GUIDE_RULES[crop])
     return result
 
 

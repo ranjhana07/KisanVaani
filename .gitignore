@@ -6,3 +6,10 @@ __pycache__/
 data/chroma/
 *.pyc
 data/escalations/
+data/models/
+# Terraform: state holds the generated database password; tfvars holds project details
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/terraform.tfvars
+terraform/.terraform.lock.hcl

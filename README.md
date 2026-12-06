@@ -53,8 +53,9 @@ $env:HF_HUB_DISABLE_XET = "1"   # the Xet transfer stalled at 0 bytes on this ma
 #    Answer voices, once (5 x ~139 MB, Meta MMS-TTS; the backend never downloads them itself)
 .\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download as d; [d(f'facebook/mms-tts-{l}', allow_patterns=['*.json','*.safetensors','*.txt']) for l in ('eng','hin','mar','tel','tam')]"
 
-# 3. PostgreSQL 16 in Docker, on host port 5433
-docker compose up -d
+# 3. PostgreSQL 16 in Docker, on host port 5433 (only Postgres: a plain `docker compose up` now
+#    builds and starts every service, which needs ~5 GB of free disk for the images)
+docker compose up -d postgres
 
 # 4. Load the CSVs into Postgres, check and load the feeds, then build the vector index
 .\.venv\Scripts\python.exe -m kisanvaani.structured_ingest

@@ -7,7 +7,7 @@ written to a per-test temporary file, never to data/escalations/.
 import pytest
 from pydantic import SecretStr
 
-from kisanvaani import intent
+from kisanvaani import grounded, intent
 from kisanvaani.config import get_settings
 
 
@@ -19,6 +19,8 @@ def no_real_gemini(monkeypatch, tmp_path):
     # default (Tamil only).
     monkeypatch.setattr(get_settings(), "voice_languages", "en,hi,mr,te,ta")
     monkeypatch.setenv("VOICE_LANGUAGES", "en,hi,mr,te,ta")
+    # A failed generation call is retried once after a pause; no pause in tests.
+    monkeypatch.setattr(grounded, "RETRY_AFTER_S", 0.0)
     intent.clear_cache()
     yield
     intent.clear_cache()

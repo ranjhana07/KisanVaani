@@ -23,7 +23,7 @@ from kisanvaani.config import get_settings
 log = logging.getLogger(__name__)
 
 Intent = Literal["market", "supply_chain.orders", "supply_chain", "crop_health", "inputs_spraying",
-                 "weather", "finance", "schemes", "expert_escalation", "unsupported"]
+                 "weather", "finance", "schemes", "sell_or_store", "expert_escalation", "unsupported"]
 INTENTS: tuple[str, ...] = Intent.__args__
 DetectedLanguage = Literal["en", "hi", "mr", "te", "ta", "hi-en", "other"]
 
@@ -59,6 +59,7 @@ inputs_spraying: fertilisers, seed, a named product's dose or safety, banned pro
 weather: rain, forecast, temperature, humidity, wind
 finance: the farmer's loan / KCC, instalments, interest, member account and ledger, insurance claims, loan advice or waivers
 schemes: government schemes, subsidies (e.g. drip), eligibility, documents, subsidy applications
+sell_or_store: whether to sell the harvest now or keep it in cold storage (needs price, storage cost and loan date together)
 expert_escalation: the farmer asks to talk to an expert or a person
 unsupported: anything else, or too unclear
 Return JSON only. confidence is 0-1; use below 0.6 when unsure. language is the question's language.
@@ -134,7 +135,8 @@ def classify(question: str, language: str) -> IntentResult | None:
         )
         text = resp.text
     except Exception as e:  # timeout, network, auth, quota, server error
-        log.warning("Gemini intent call failed: %s; keyword routing for %.0f s", type(e).__name__, COOLDOWN_S)
+        log.warning("Gemini intent call failed: %s %s; keyword routing for %.0f s", type(e).__name__,
+                    getattr(e, "code", "") or "", COOLDOWN_S)
         mark_failure()
         return None
     result = parse(text)

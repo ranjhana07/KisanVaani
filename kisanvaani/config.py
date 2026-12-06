@@ -11,9 +11,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
 
-    postgres_user: str
-    postgres_password: str
-    postgres_db: str
+    # Empty by default so the speech service, which has no database, does not need the database
+    # credentials. Every service that does use the database gets them from .env (docker compose
+    # refuses to start without them) and `conninfo` fails clearly if they are missing.
+    postgres_user: str = ""
+    postgres_password: str = ""
+    postgres_db: str = ""
     postgres_host: str = "localhost"
     postgres_port: int = 5433
 
@@ -42,6 +45,12 @@ class Settings(BaseSettings):
     # English speech (IndicConformer has none): faster-whisper, int8 on CPU, local cache only,
     # loaded only when English is first spoken.
     stt_english_model: str = "small"
+
+    # Speech microservice (services/speech). Set to its base URL (e.g. http://speech:8100) and the API
+    # service calls it over HTTP instead of loading the models itself; empty means in-process, which is
+    # how the tests and a single-machine dev run work.
+    speech_service_url: str = ""
+    speech_service_timeout_s: float = 120.0  # a cold voice load plus a long answer
 
     # Languages with voice switched on (speech to text and read-aloud answers), comma-separated.
     # Tamil only for now; the other languages' code stays and is switched on by listing them here.
@@ -74,6 +83,10 @@ class Settings(BaseSettings):
 
     @property
     def conninfo(self) -> dict:
+        missing = [n for n in ("postgres_user", "postgres_password", "postgres_db") if not getattr(self, n)]
+        if missing:
+            raise RuntimeError(f"Database settings missing: {', '.join(m.upper() for m in missing)} "
+                               "(set them in .env)")
         return dict(
             user=self.postgres_user,
             password=self.postgres_password,

@@ -1,0 +1,24 @@
+# API service and the one-shot loader (same image, different command).
+# CPU-only torch: sentence-transformers needs it for the retrieval embeddings. The CUDA build is
+# about 2.5 GB and this service runs on CPU, so the CPU wheel index comes first.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+fastapi==0.165.1
+uvicorn==0.55.0
+python-multipart==0.0.34
+httpx==0.29.0
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
+psycopg[binary]==3.3.9
+pandas==3.1.2
+langgraph==1.2.25
+google-genai==3.7.0
+chromadb==1.5.9
+sentence-transformers==6.3.0
+torch==2.15.0
+# Document ingestion (the loader) and the photo quality check
+pymupdf==2.2
+python-docx==1.2.0
+PyYAML==6.0.4
+pytesseract==0.3.13
+pillow==13.0.0

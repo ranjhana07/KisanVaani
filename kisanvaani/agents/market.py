@@ -10,16 +10,23 @@ KEYWORDS = ["price", "rate", "bhav", "bhaav", "daam", "mandi", "market",
 TEXT = {
     "en": {"line": "{c} at {m} mandi on {d}: modal price Rs {modal} per quintal (lowest Rs {lo}, highest Rs {hi}).",
            "old": "Note: this is the latest price available, from {d}, not today ({today}).",
+           "feed_stale": "The live price feed for {c} at {m} has not updated since {d} ({days} days old), "
+                         "so I am using the cooperative's own table above. Please check at the mandi "
+                         "before you sell.",
            "need_crop": "Which crop's price do you want? For example: soybean price at Indore.",
            "none": "No price data for {c} at {m}. Prices for {c} are available at: {where}.",
            "none_at_all": "No price data for {c} in the mandi_prices table."},
     "hi": {"line": "{m} मंडी में {c} का भाव ({d}): मॉडल भाव ₹{modal} प्रति क्विंटल (न्यूनतम ₹{lo}, अधिकतम ₹{hi})।",
            "old": "ध्यान दें: यह {d} का सबसे नया उपलब्ध भाव है, आज ({today}) का नहीं।",
+           "feed_stale": "{m} में {c} का लाइव प्राइस फ़ीड {d} से अपडेट नहीं हुआ है ({days} दिन पुराना), "
+                         "इसलिए ऊपर सहकारी समिति की अपनी तालिका का भाव दिया है। बेचने से पहले मंडी में पता कर लें।",
            "need_crop": "किस फसल का भाव चाहिए? जैसे: इंदौर मंडी में सोयाबीन का भाव।",
            "none": "{m} में {c} का भाव उपलब्ध नहीं है। {c} का भाव यहाँ उपलब्ध है: {where}।",
            "none_at_all": "{c} का भाव mandi_prices तालिका में नहीं है।"},
     "mr": {"line": "बाजार: {m}, पीक: {c} ({d}) - मॉडल भाव ₹{modal} प्रति क्विंटल (किमान ₹{lo}, कमाल ₹{hi}).",
            "old": "लक्षात घ्या: हा {d} रोजीचा सर्वात नवीन उपलब्ध भाव आहे, आजचा ({today}) नाही.",
+           "feed_stale": "बाजार: {m}, पीक: {c} - लाइव्ह प्राइस फीड {d} पासून अपडेट झालेले नाही ({days} दिवस जुने), "
+                         "म्हणून वरचा भाव सहकारी संस्थेच्या तक्त्यातील आहे. विकण्यापूर्वी बाजारात खात्री करा.",
            "need_crop": "कोणत्या पिकाचा भाव हवा आहे? उदा.: लासलगाव बाजारात कांद्याचा भाव.",
            "none": "बाजार: {m}, पीक: {c} - भाव उपलब्ध नाही. या पिकाचा भाव येथे उपलब्ध आहे: {where}.",
            "none_at_all": "पीक: {c} - mandi_prices तक्त्यात भाव नाही."},
@@ -98,6 +105,32 @@ def _fmt(n) -> str:
     return f"{int(n):,}"
 
 
+def _stale_feed(selected: list, lang: str) -> tuple[list[str], list[dict]]:
+    """Caveat lines for mandi/commodity pairs whose live price feed has stopped updating.
+
+    The cooperative's own table is what we answer from (data issue 7: the feed disagrees for Erode
+    groundnut). When the feed for the same pair is stale we say so and cite it, so the farmer knows
+    the "live" price they may see elsewhere is old. A feed failure is never fatal: no caveat.
+    """
+    t = TEXT.get(lang, TEXT["en"])
+    try:
+        from kisanvaani.feeds import FileFeedClient
+        feed = FileFeedClient().get_latest_prices()
+    except Exception:
+        return [], []
+    wanted = {(mandi, commodity) for mandi, commodity, *_ in selected}
+    lines, sources = [], []
+    for r in feed["records"]:
+        if (r["mandi"], r["commodity"]) in wanted and r.get("is_stale"):
+            lines.append(t["feed_stale"].format(c=display(r["commodity"], COMMODITIES, lang),
+                                                m=display(r["mandi"], MANDIS, lang),
+                                                d=r["date"], days=r["age_days"]))
+            sources.append({"feed": "feeds/prices_latest.json", "mandi": r["mandi"],
+                            "commodity": r["commodity"], "feed_date": r["date"],
+                            "age_days": r["age_days"], "fetched_at": feed["fetched_at"]})
+    return lines, sources
+
+
 def answer(question: str, lang: str, farmer_id: str | None = None) -> dict:
     t = TEXT.get(lang, TEXT["en"])
     crops, mandis = find(question, COMMODITIES), find(question, MANDIS)
@@ -137,8 +170,7 @@ def answer(question: str, lang: str, farmer_id: str | None = None) -> dict:
                                       d=d.isoformat(), modal=_fmt(modal), lo=_fmt(lo), hi=_fmt(hi)))
         if d < DATA_AS_OF:
             lines.append(t["old"].format(d=d.isoformat(), today=DATA_AS_OF.isoformat()))
-    return {
-        "answer": "\n".join(lines),
-        "sources": [{"table": "mandi_prices", "mandi": r[0], "commodity": r[1], "date": r[2].isoformat()}
-                    for r in selected],
-    }
+    sources = [{"table": "mandi_prices", "mandi": r[0], "commodity": r[1], "date": r[2].isoformat()}
+               for r in selected]
+    stale_lines, stale_sources = _stale_feed(selected, lang)
+    return {"answer": "\n".join(lines + stale_lines), "sources": sources + stale_sources}

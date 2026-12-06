@@ -110,6 +110,11 @@ def get_voice(lang: str) -> tuple[tuple, float]:
         return _voices[lang], took
 
 
+def loaded_voices() -> list[str]:
+    """Languages whose voice is in memory already (for the speech service's /health)."""
+    return sorted(_voices)
+
+
 def reset() -> None:
     """Drop the loaded voices (tests)."""
     _voices.clear()
@@ -464,6 +469,12 @@ def synthesize(text: str, language: str) -> Speech:
     if lang == "ta":  # numbers, units, dates and times as Tamil words, so the Tamil voice reads them
         from kisanvaani import tamil_speech
         spoken = tamil_speech.words(spoken)
+    elif lang == "hi":  # the same for Hindi, plus IDs, acronyms and English words in Devanagari
+        from kisanvaani import hindi_speech
+        spoken = hindi_speech.words(spoken)
+    elif lang == "mr":  # and for Marathi, fitted to the letters the Marathi voice has
+        from kisanvaani import marathi_speech
+        spoken = marathi_speech.words(spoken)
     parts = chunks(normalize(spoken), lang)
     if not parts:
         raise TTSError("nothing_to_say", "This answer has no words that can be read out.")

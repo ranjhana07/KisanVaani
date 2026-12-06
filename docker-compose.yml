@@ -1,4 +1,30 @@
-# Interim checkpoint: only PostgreSQL runs in Docker. Credentials come from .env.
+# KisanVaani, one command from a fresh clone:
+#
+#     cp .env.example .env     # set POSTGRES_PASSWORD (and GEMINI_API_KEY if you have one)
+#     docker compose up        # builds the images, loads the data pack, starts every service
+#
+# Services: postgres (records), loader (one-shot ingestion, must finish before the API starts),
+# api (orchestrator + agents), speech (STT/TTS models), frontend (Streamlit).
+# Credentials come from .env only; none is written here.
+#
+# The data pack is mounted read-only, so ingestion cannot change it. The Hugging Face cache is
+# mounted from the host (${HF_CACHE_DIR}) because the speech model is gated and must be downloaded
+# once with the developer's own login; no service downloads a model while answering a question.
+name: kisanvaani
+
+x-data-pack: &data-pack
+  type: bind
+  source: ./KisanVaani_Assignment/kisanvaani-data-pack
+  target: /app/KisanVaani_Assignment/kisanvaani-data-pack
+  read_only: true
+
+x-db-env: &db-env
+  POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+
 services:
   postgres:
     image: postgres:16
@@ -8,14 +34,99 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"   # host 5433: 5432 is taken by another project on this machine
     volumes:
-      - kisanvaani-pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  # One-shot: 17 CSVs -> PostgreSQL, feeds checked and loaded, 12 documents -> the vector index.
+  # `docker compose up` waits for this to exit 0 before starting the API.
+  loader:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: kisanvaani/api:local
+    container_name: kisanvaani-loader
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *db-env
+      TESSERACT_CMD: /usr/bin/tesseract
+      HF_HOME: /models
+    volumes:
+      - *data-pack
+      - chroma:/app/data/chroma
+      - ${HF_CACHE_DIR:-./data/models}:/models
+    command: >
+      sh -c "python -m kisanvaani.structured_ingest &&
+             python -m kisanvaani.feeds &&
+             python -m kisanvaani.vector_store"
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: kisanvaani/api:local
+    container_name: kisanvaani-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      loader:
+        condition: service_completed_successfully
+    environment:
+      <<: *db-env
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      VOICE_LANGUAGES: ${VOICE_LANGUAGES:-ta}
+      SPEECH_SERVICE_URL: http://speech:8100
+      HF_HOME: /models
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - *data-pack
+      - chroma:/app/data/chroma
+      - escalations:/app/data/escalations
+      - ${HF_CACHE_DIR:-./data/models}:/models
+
+  speech:
+    build:
+      context: .
+      dockerfile: docker/speech.Dockerfile
+    image: kisanvaani/speech:local
+    container_name: kisanvaani-speech
+    environment:   # no database credentials: this service has no database
+      VOICE_LANGUAGES: ${VOICE_LANGUAGES:-ta}
+      HF_HOME: /models
+    ports:
+      - "${SPEECH_PORT:-8100}:8100"
+    volumes:
+      - ${HF_CACHE_DIR:-./data/models}:/models:ro
+    deploy:
+      resources:
+        limits:
+          memory: 6g   # measured: ~3 GB for IndicConformer plus the loaded voices
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    image: kisanvaani/frontend:local
+    container_name: kisanvaani-frontend
+    depends_on:
+      - api
+    environment:
+      BACKEND_URL: http://api:8000
+      VOICE_LANGUAGES: ${VOICE_LANGUAGES:-ta}
+    ports:
+      - "${FRONTEND_PORT:-8501}:8501"
+
 volumes:
-  kisanvaani-pgdata:
+  pgdata:
+  chroma:
+  escalations:

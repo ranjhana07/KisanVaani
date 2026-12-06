@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 KCC = "knowledge/schemes/kcc_loan_guide.md"
 INS = "knowledge/schemes/crop_insurance_claims_guide.docx"
 PAY = "knowledge/cooperative/member_payments_policy.pdf"
+ORDERING = "knowledge/cooperative/input_ordering_policy.docx"
 FINANCE_DOCS = ["KB-FIN-KCC-EN", "KB-FIN-INS-EN", "KB-COOP-PAY-EN"]
 
 WAIVER = ["waive", "waiver", "maaf", "माफ़ी", "माफी", "माफ कर", "माफ़ कर", "మాఫీ", "தள்ளுபடி"]
@@ -70,6 +71,8 @@ TEXT: dict[str, dict[str, str]] = {
         "debit": "debit", "credit": "credit",
         "no_ledger": "There are no entries in your member account.",
         "no_match": "I found no matching entry in your member account.",
+        "credit_rule": "An order on member credit is debited to your member account when you order, before "
+                       "delivery, and adjusted against your next produce payment.",
         "claim_head": "Claim {id} ({crop}, {season}, cause: {cause}): status {status}.",
         "claim_paid": "Approved {amount} ({pct}% loss assessed), paid on {date}.",
         "claim_approved": "Approved {amount}; payment is pending.",
@@ -95,6 +98,8 @@ TEXT: dict[str, dict[str, str]] = {
         "debit": "कटौती", "credit": "जमा",
         "no_ledger": "आपके सदस्य खाते में कोई प्रविष्टि नहीं है।",
         "no_match": "आपके सदस्य खाते में ऐसी कोई प्रविष्टि नहीं मिली।",
+        "credit_rule": "मेंबर क्रेडिट (member credit) पर दिए गए ऑर्डर का पैसा ऑर्डर करते समय, डिलीवरी से पहले, "
+                       "आपके सदस्य खाते से कटता है और अगले उपज भुगतान में समायोजित होता है।",
         "claim_head": "दावा {id} ({crop}, {season}, कारण: {cause}): स्थिति {status}।",
         "claim_paid": "स्वीकृत राशि {amount} ({pct}% नुकसान आँका गया), {date} को भुगतान हुआ।",
         "claim_approved": "स्वीकृत राशि {amount}; भुगतान बाकी है।",
@@ -120,6 +125,8 @@ TEXT: dict[str, dict[str, str]] = {
         "debit": "कपात", "credit": "जमा",
         "no_ledger": "तुमच्या सभासद खात्यात कोणतीही नोंद नाही.",
         "no_match": "तुमच्या सभासद खात्यात अशी नोंद सापडली नाही.",
+        "credit_rule": "सभासद क्रेडिटवर (member credit) दिलेल्या ऑर्डरची रक्कम ऑर्डर करतानाच, डिलिव्हरीपूर्वी, "
+                       "तुमच्या सभासद खात्यातून वजा होते आणि पुढील शेतमाल पेमेंटमध्ये समायोजित केली जाते.",
         "claim_head": "दावा {id} ({crop}, {season}, कारण: {cause}): स्थिती {status}.",
         "claim_paid": "मंजूर रक्कम {amount} ({pct}% नुकसान ठरले), {date} रोजी जमा झाली.",
         "claim_approved": "मंजूर रक्कम {amount}; रक्कम जमा होणे बाकी आहे.",
@@ -145,6 +152,8 @@ TEXT: dict[str, dict[str, str]] = {
         "debit": "డెబిట్", "credit": "క్రెడిట్",
         "no_ledger": "మీ సభ్య ఖాతాలో ఎలాంటి నమోదులు లేవు.",
         "no_match": "మీ సభ్య ఖాతాలో అలాంటి నమోదు కనబడలేదు.",
+        "credit_rule": "మెంబర్ క్రెడిట్‌పై (member credit) చేసిన ఆర్డర్ మొత్తం ఆర్డర్ చేసినప్పుడే, డెలివరీకి ముందే, "
+                       "మీ సభ్య ఖాతా నుండి తీసివేయబడుతుంది; తర్వాతి పంట చెల్లింపులో సర్దుబాటు చేయబడుతుంది.",
         "claim_head": "క్లెయిమ్ {id} ({crop}, {season}, కారణం: {cause}): స్థితి {status}.",
         "claim_paid": "ఆమోదించిన మొత్తం {amount} ({pct}% నష్టం అంచనా), {date} న చెల్లించారు.",
         "claim_approved": "ఆమోదించిన మొత్తం {amount}; చెల్లింపు పెండింగ్‌లో ఉంది.",
@@ -170,6 +179,8 @@ TEXT: dict[str, dict[str, str]] = {
         "debit": "பற்று", "credit": "வரவு",
         "no_ledger": "உங்கள் உறுப்பினர் கணக்கில் பதிவுகள் இல்லை.",
         "no_match": "உங்கள் உறுப்பினர் கணக்கில் அப்படி ஒரு பதிவு இல்லை.",
+        "credit_rule": "உறுப்பினர் கடனில் (member credit) செய்த ஆர்டரின் தொகை ஆர்டர் செய்யும்போதே, டெலிவரிக்கு "
+                       "முன்பே, உங்கள் உறுப்பினர் கணக்கிலிருந்து கழிக்கப்படும்; அடுத்த விளைபொருள் பணத்தில் சரிசெய்யப்படும்.",
         "claim_head": "கோரிக்கை {id} ({crop}, {season}, காரணம்: {cause}): நிலை {status}.",
         "claim_paid": "அனுமதிக்கப்பட்ட தொகை {amount} ({pct}% இழப்பு மதிப்பீடு), {date} அன்று செலுத்தப்பட்டது.",
         "claim_approved": "அனுமதிக்கப்பட்ட தொகை {amount}; பணம் இன்னும் செலுத்தப்படவில்லை.",
@@ -243,11 +254,19 @@ def _ledger(question: str, lang: str, farmer_id: str) -> dict[str, Any]:
             return result(t["no_match"], [table("ledger", farmer_id="self")])
         lines = [line(r) for r in hits]
         sources = [table("ledger", txn_id=r["txn_id"]) for r in hits]
-        for ref in dict.fromkeys(r["reference"] for r in hits if r["reference"]):
+        refs = list(dict.fromkeys(r["reference"] for r in hits if r["reference"]))
+        for ref in refs:
             o = orders.answer(ref, lang, farmer_id)  # the caller's own order, same privacy filter
             if o["sources"]:
                 lines.append(o["answer"])
                 sources += o["sources"]
+        # "The item has not come, so why was money taken?" (eval Q048): an order on member credit is
+        # debited when it is placed. The rule is the Input Ordering Policy's, so it is quoted and cited.
+        on_credit = _rows("SELECT order_id FROM kv.orders WHERE farmer_id = %s AND order_id = ANY(%s) "
+                          "AND payment_mode = 'member_credit'", (farmer_id, refs)) if refs else []
+        if on_credit:
+            lines.append(t["credit_rule"])
+            sources.append(doc(ORDERING, "2. Payment"))
         sources.append(doc(PAY, "3. Deductions"))
         return result("\n".join(lines), sources)
 
@@ -316,7 +335,11 @@ def answer(question: str, lang: str, farmer_id: str | None = None) -> dict[str, 
 
     topic = ("insurance" if has(question, INSURANCE) else "ledger" if has(question, LEDGER)
              else "loan" if has(question, LOAN) else None)
-    if topic is None or not has(question, SELF):  # general rules: from the finance documents
+    # A question naming the farmer whose records we may read is a record question too: a field
+    # officer asks "the loan status of farmer F0023", never "my loan" (roles.py authorised it;
+    # a farmer naming another ID is refused by privacy.py before reaching any agent).
+    about_records = has(question, SELF) or (farmer_id and farmer_id.lower() in question.lower())
+    if topic is None or not about_records:  # general rules: from the finance documents
         return _documents(question, lang)
     if not farmer_id:
         return result(pick(LOGIN, lang), [], "needs_login")

@@ -1,0 +1,14 @@
+# Speech service: speech to text (IndicConformer ONNX, faster-whisper for English) and
+# text to speech (MMS-TTS through transformers). CPU only; see requirements/api.txt on the index.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+fastapi==0.165.1
+uvicorn==0.55.0
+python-multipart==0.0.34
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
+onnxruntime==1.32.0
+faster-whisper==1.2.1
+av==15.1.0  # av 19 removed an open() argument faster-whisper 1.2.1 passes
+transformers==5.26.0
+torch==2.15.0

@@ -251,8 +251,36 @@ def test_gemini_timeout_and_api_failure_escalate(gemini, exc):
     assert r["status"] == "escalated" and "expert" in r["answer"]
     assert any(s.get("doc_id") == "KB-CROP-COT-EN" for s in r["sources"])  # where an expert should look
     assert not any(s.get("table") == "dose_limits" for s in r["sources"])
-    ask("whitefly in cotton")  # cooldown: no second call
-    assert len(models.payloads) == 1
+    assert len(models.payloads) == 2  # a transient failure is retried once, then escalated
+    ask("whitefly in cotton")  # cooldown: no further call
+    assert len(models.payloads) == 2
+
+
+@pytest.mark.parametrize("exc", [errors.ClientError(400, {"error": {"message": "bad request"}}),
+                                 errors.ClientError(403, {"error": {"message": "bad key"}})])
+def test_non_transient_gemini_error_is_not_retried(gemini, exc):
+    models = gemini(exc)
+    r = ask("pink bollworm in cotton")
+    assert r["status"] == "escalated"
+    assert len(models.payloads) == 1  # retrying a bad request or a bad key cannot help
+
+
+def test_one_transient_failure_then_success_is_answered(gemini):
+    """The eval run's failure mode: one network blip must not send the farmer to an expert."""
+    calls = []
+    good = grounded("Pink bollworm", "Florimectin", "pink bollworm")
+
+    def flaky(payload):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.ConnectError("network blip")
+        return good(payload)
+
+    gemini(flaky)
+    r = ask("pink bollworm in cotton")
+    assert r["status"] == "ok", r["answer"]
+    assert len(calls) == 2
+    assert intent.available()  # no cooldown started: the retry succeeded
 
 
 def test_no_api_key_escalates():

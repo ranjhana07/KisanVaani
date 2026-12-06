@@ -224,7 +224,7 @@ def test_tts_failure_never_fails_the_answer(voices):
 
 def test_error_answers_are_not_spoken(voices, monkeypatch):
     from kisanvaani import orchestrator
-    monkeypatch.setattr(orchestrator, "ask", lambda *a: {"agent": None, "answer": "Something went wrong.",
+    monkeypatch.setattr(orchestrator, "ask", lambda *a, **kw: {"agent": None, "answer": "Something went wrong.",
                                                           "sources": [], "status": "error", "error": "KeyError"})
     body = client.post("/ask", json={**PRICE_Q, "speak": True}).json()
     assert body["audio"] is None and body["audio_error"]["code"] == "not_spoken" and voices.loads == []

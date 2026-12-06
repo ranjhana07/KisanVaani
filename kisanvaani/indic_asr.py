@@ -119,6 +119,11 @@ def get_model() -> IndicASR:
     return _model
 
 
+def loaded() -> bool:
+    """Is the model in memory already? (For the speech service's /health; never loads it.)"""
+    return _model is not None
+
+
 def reset() -> None:
     global _model
     _model = None

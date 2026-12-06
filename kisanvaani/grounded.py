@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -28,6 +29,22 @@ NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 # Every limit in the pack is per acre; an answer that switches to hectares is wrong.
 HECTARE = ("hectare", "हेक्टेयर", "हेक्टर", "हेक्टरी", "హెక్టార", "ஹெக்டேர்")
 CITE_RE = re.compile(r"\s*\[(?:[SDC]\d+(?:\s*,\s*)?)+\]")
+
+# A generation failure has no cheap fallback: the farmer's question goes to an expert. So unlike the
+# intent call (which falls back to keyword routing), one transient failure is retried once before the
+# shared cooldown is started. Measured: a single network blip during the eval run escalated five
+# crop-health questions, because the first failure put Gemini in cooldown for the next four.
+RETRY_AFTER_S = 2.0
+
+
+def transient(e: Exception) -> bool:
+    """Is this worth one retry? A network error, timeout, rate limit or server error is; a bad
+    request or a bad key is not (retrying cannot help and only delays the answer)."""
+    for attr in ("code", "status_code"):
+        value = getattr(e, attr, None)
+        if isinstance(value, int):
+            return value == 429 or value >= 500
+    return True  # no HTTP status: ConnectError, ReadTimeout, ...
 
 
 class GroundedAnswer(BaseModel):
@@ -87,22 +104,30 @@ def generate(system_prompt: str, question: str, lang: str, hits: list[dict], dos
     }
     if chems is not None:
         payload["CHEMICALS"] = [{"id": f"C{i}", **c} for i, c in enumerate(chems, 1)]
-    try:
-        resp = client.models.generate_content(
-            model=get_settings().gemini_model,
-            contents=json.dumps(payload, ensure_ascii=False),
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt.format(language=language),
-                temperature=0.0,
-                response_mime_type="application/json",
-                response_json_schema=ANSWER_SCHEMA,
-            ),
-        )
-        text = resp.text
-    except Exception as e:  # timeout, network, quota, server error
-        log.warning("Gemini %s call failed: %s", label, type(e).__name__)
-        gemini.mark_failure()
-        return None
+    config = types.GenerateContentConfig(
+        system_instruction=system_prompt.format(language=language),
+        temperature=0.0,
+        response_mime_type="application/json",
+        response_json_schema=ANSWER_SCHEMA,
+    )
+    text = None
+    for attempt in (1, 2):
+        try:
+            resp = client.models.generate_content(
+                model=get_settings().gemini_model,
+                contents=json.dumps(payload, ensure_ascii=False),
+                config=config,
+            )
+            text = resp.text
+            break
+        except Exception as e:  # timeout, network, quota, server error
+            retry = attempt == 1 and transient(e)
+            log.warning("Gemini %s call failed: %s%s", label, type(e).__name__,
+                        "; retrying once" if retry else "")
+            if not retry:
+                gemini.mark_failure()
+                return None
+            time.sleep(RETRY_AFTER_S)
     try:
         return GroundedAnswer.model_validate(json.loads(text or ""))
     except (json.JSONDecodeError, ValidationError, TypeError) as e:

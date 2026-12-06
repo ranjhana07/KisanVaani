@@ -1,0 +1,166 @@
+# CI/CD for KisanVaani.
+#
+#   safety-gate  The safety and privacy tests, alone and first. If any fails, the build fails and
+#                no other job runs: an unsafe change cannot get as far as a built image.
+#   tests        The whole suite (Gemini, the speech models and the TTS voices are fakes in every
+#                test; no live API call, no model download beyond the retrieval embeddings).
+#   images       Builds the api, speech and frontend images from docker/ (not pushed).
+#   terraform    fmt and validate on terraform/ (no cloud credentials; nothing is applied).
+#
+# The database is a throwaway Postgres started inside the job with a password generated for that
+# run, so no credential is stored in this file or in the repository.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu   # CPU torch: the CUDA wheel is ~2.5 GB
+  POSTGRES_USER: kisanvaani_ci
+  POSTGRES_DB: kisanvaani_ci
+  POSTGRES_HOST: localhost
+  POSTGRES_PORT: "5432"
+  TESSERACT_CMD: /usr/bin/tesseract
+  HF_HUB_DISABLE_XET: "1"
+
+jobs:
+  safety-gate:
+    name: Safety gate (fails the build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a throwaway Postgres with a one-run password
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          echo "POSTGRES_PASSWORD=$PW" >> "$GITHUB_ENV"
+          docker run -d --name pg -p 5432:5432 \
+            -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD="$PW" postgres:16
+          for i in $(seq 1 30); do docker exec pg pg_isready -U "$POSTGRES_USER" && break; sleep 2; done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: System packages (OCR for the scanned circular)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr
+
+      - name: Python packages
+        run: pip install -r requirements.txt
+
+      - name: Cache the retrieval embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ runner.os }}-e5-small-v1
+
+      - name: Load the data pack (tables, feeds, vector index)
+        run: |
+          python -m kisanvaani.structured_ingest
+          python -m kisanvaani.feeds
+          python -m kisanvaani.vector_store
+
+      - name: Safety and privacy tests
+        # Dose limits, banned / restricted / unknown products, tank mixes, the weather rule before
+        # spraying, the privacy guard, role checks, and escalation of anything unsafe.
+        run: >
+          python -m pytest -q
+          tests/test_safety.py
+          tests/test_privacy.py
+          tests/test_roles.py
+          tests/test_inputs_spraying.py
+          tests/test_expert_escalation.py
+          tests/test_weather.py
+
+  tests:
+    name: Full test suite
+    needs: safety-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a throwaway Postgres with a one-run password
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          echo "POSTGRES_PASSWORD=$PW" >> "$GITHUB_ENV"
+          docker run -d --name pg -p 5432:5432 \
+            -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD="$PW" postgres:16
+          for i in $(seq 1 30); do docker exec pg pg_isready -U "$POSTGRES_USER" && break; sleep 2; done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr
+
+      - name: Python packages
+        run: pip install -r requirements.txt
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ runner.os }}-e5-small-v1
+
+      - name: Load the data pack
+        run: |
+          python -m kisanvaani.structured_ingest
+          python -m kisanvaani.feeds
+          python -m kisanvaani.vector_store
+
+      - name: All tests
+        run: python -m pytest -q
+
+  images:
+    name: Build service images
+    needs: safety-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, speech, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ${{ matrix.service }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/${{ matrix.service }}.Dockerfile
+          push: false
+          tags: kisanvaani/${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  terraform:
+    name: Terraform fmt and validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
