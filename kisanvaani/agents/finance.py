@@ -40,7 +40,8 @@ DISPUTE = ["dispute", "appeal", "wrong deduction", "galat", "गलत", "शि
 INSURANCE = ["insurance", "claim", "bima", "beema", "बीमा", "विमा", "विम्या", "दावा", "दाव्या", "pmfby", "బీమా", "క్లెయిమ్",
              "காப்பீ", "க்ளெய்ம்"]
 LEDGER = ["balance", "account", "ledger", "khata", "khate", "खाते", "खाता", "पैसा", "पैसे",
-          "कट ", "कट गए", "deduct", "शिल्लक", "जमा", "ఖాతా", "బ్యాలెన్స్", "கணக்கு", "இருப்பு"]
+          "कट ", "कट गए", "deduct", "शिल्लक", "जमा", "ఖాతా", "బ్యాలెన్స్", "கணக்க", "இருப்பு", "பாக்கி"]
+# "கணக்க" is the stem of கணக்கு ("account") and its forms: கணக்கில் ("in the account"), கணக்கை
 LOAN = ["loan", "kcc", "केसीसी", "किस्त", "kist", "emi", "instal", "due", "overdue", "repay", "interest", "byaj",
         "ब्याज", "कर्ज", "लोन", "हप्ता", "व्याज", "రుణ", "వాయిదా", "వడ్డీ", "கடன்", "தவணை", "வட்டி"]
 INTEREST = ["interest", "byaj", "ब्याज", "व्याज", "వడ్డీ", "வட்டி", "before the due", "on time"]
@@ -53,7 +54,7 @@ SELF = ["my ", " my", "mera", "meri", "mere", "मेरा", "मेरी", "�
 
 def can_handle(question: str) -> bool:
     return has(question, WAIVER + ADVICE + DISPUTE + INSURANCE + LOAN +
-               ["ledger", "account balance", "my account", "deduct", "खाते", "खाता", "ఖాతా", "கணக்கு"])
+               ["ledger", "account balance", "my account", "deduct", "खाते", "खाता", "ఖాతా", "கணக்க", "பாக்கி"])
 
 
 TEXT: dict[str, dict[str, str]] = {

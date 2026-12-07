@@ -1,0 +1,15 @@
+# KisanVaani look (frontend/kv_ui/style.css adds the rest). Read by `streamlit run` from the repo root.
+[theme]
+base = "light"
+primaryColor = "#176B45"
+backgroundColor = "#F8FAF7"
+secondaryBackgroundColor = "#E8F5E9"
+textColor = "#26352B"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"   # no developer menu for farmers
+showSidebarNavigation = false
+
+[browser]
+gatherUsageStats = false

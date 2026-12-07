@@ -17,6 +17,7 @@ import csv
 import json
 import re
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -67,6 +68,23 @@ PROSE = {"trend from mandi_prices": ["रुझान", "trend", "कल", "->"]
          }
 
 
+def skeleton(word: str) -> str:
+    """A word's letters without vowel signs, nukta, virama or anusvara (Unicode marks): फिरोमोन and
+    फेरोमोन both give फरमन. Spoken in another dialect, or written down by another speaker, a word
+    keeps its consonants but its vowels shift."""
+    return "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.category(c).startswith("M"))
+
+
+def near(answer: str, word: str) -> bool:
+    """`word` (Indian script, 3+ consonants) is in `answer` spelled with other vowel signs. Compared
+    word by word (a suffix may follow: ट्रैपों), so a short word never matches inside a longer one."""
+    want = skeleton(word)
+    if word.isascii() or " " in word or len(want) < 3:
+        return False
+    words = re.findall(r"[^\s\d.,;:!?()\[\]\"'/|।॥-]+", answer)  # \w would split words at their vowel signs
+    return any(skeleton(w).startswith(want) and len(skeleton(w)) <= len(want) + 3 for w in words)
+
+
 def contains(answer: str, item: str) -> bool:
     """Is `item` (a number, word or eval phrase) present in `answer`?
 
@@ -78,11 +96,11 @@ def contains(answer: str, item: str) -> bool:
     if not item:
         return True
     low = answer.lower()
-    if item.lower() in low:
+    if item.lower() in low or near(answer, item):
         return True
     for phrase, options in PROSE.items():
         if item.lower() == phrase.lower():
-            return any(o.lower() in low for o in options)
+            return any(o.lower() in low or near(answer, o) for o in options)
     number = re.fullmatch(r"[^\w]*([\d,]+)\s*(?:%|ml|g|kg|l)?[^\w]*", item, re.I)
     if number:  # ignore separators: 4,850 == 4850; a date (2026-12-01) is matched literally above
         want = number.group(1).replace(",", "")

@@ -10,13 +10,21 @@ Endpoints:
   POST /transcribe  audio upload + language (en/hi/mr/te/ta/hi-en) -> text (AI4Bharat IndicConformer;
                  English: faster-whisper; both local). The transcript is for the farmer to review; it is not sent to /ask from here.
 
-Not here yet: real login/roles. /ask reads records only for the farmer_id given, and
-only that farmer's own rows. No endpoint lists farmer records.
+  POST /login    role + ID -> profile (stand-in login: the data pack has no passwords)
+  GET  /tickets  escalated questions the person may see (farmer: own; expert: assigned; officer: district)
+  GET  /officer/farmers  a field officer's own district's farmers (no phone numbers)
+  GET  /weather?district=  forecast + freshness + spraying check per day (feeds; no LLM)
+  GET  /market/prices      latest mandi price per mandi/commodity, marked current or old (no LLM)
+
+/ask reads records only for the farmer_id given, and only that farmer's own rows.
 
 Run:  uvicorn backend.main:app --port 8000
 """
 import logging
+import os
 import re
+import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
@@ -26,7 +34,37 @@ from kisanvaani.db import check_database
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="KisanVaani API", version="0.1.0-checkpoint")
+
+def warm_up() -> dict[str, float]:
+    """Load what every question needs once, before the first request: the embedding model (about
+    17 s on a cold start, otherwise paid by the first farmer), the knowledge index, the question
+    bank and the Gemini client. Speech models are not loaded here (only voice requests use them).
+    Each step is optional: a failure is logged and the request path loads it later as before."""
+    from kisanvaani import intent, question_bank, vector_store
+    steps = {"embedding_model": lambda: vector_store.embed(["warm up"], "query"),
+             "knowledge_index": lambda: vector_store.get_collection().count(),
+             "question_bank": lambda: question_bank.collection().count(),
+             "gemini_client": intent.get_client}
+    took: dict[str, float] = {}
+    for name, step in steps.items():
+        t0 = time.perf_counter()
+        try:
+            step()
+        except Exception as e:  # never block startup on one part
+            log.warning("warm-up %s failed: %s", name, type(e).__name__)
+        took[name] = round(time.perf_counter() - t0, 2)
+    log.info("warm-up done: %s", took)
+    return took
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if os.getenv("KV_WARMUP", "1") != "0":  # KV_WARMUP=0 skips it (e.g. quick local restarts)
+        warm_up()
+    yield
+
+
+app = FastAPI(title="KisanVaani API", version="0.1.0-checkpoint", lifespan=lifespan)
 
 SUPPORTED_LANGUAGES = {"en", "hi", "mr", "te", "ta", "hi-en"}
 VOICE_OFF = "Voice works in Tamil only for now. Please type your question or read the answer."
@@ -182,3 +220,82 @@ def search_documents(req: SearchRequest) -> dict:
         "note": "Document retrieval only. Answer generation is not implemented at this checkpoint.",
         "results": hits,
     }
+
+
+# ---- Login and role views (brief, Product 3). Read-only; see kisanvaani/accounts.py ----------------
+
+ID_PATTERN = {"farmer": r"^F\d{4}$", "field_officer": r"^S\d{3}$", "expert": r"^S\d{3}$"}
+
+
+class LoginRequest(BaseModel):
+    role: str
+    user_id: str = Field(min_length=4, max_length=5)
+
+
+def _who(role: str, user_id: str) -> tuple[str, str]:
+    """Checked (role, ID); 422 for a malformed one. Login is a stand-in: no passwords in the data pack."""
+    user_id = user_id.strip().upper()
+    if role not in ID_PATTERN or not re.fullmatch(ID_PATTERN[role], user_id):
+        raise HTTPException(422, "Choose farmer, field_officer or expert, with an ID like F0001 or S001.")
+    return role, user_id
+
+
+@app.post("/login")
+def login(req: LoginRequest) -> dict:
+    """The person's profile, if the ID exists with that role."""
+    from kisanvaani import accounts
+    role, user_id = _who(req.role, req.user_id)
+    try:
+        return accounts.profile(role, user_id)
+    except accounts.NotFound:
+        raise HTTPException(404, "No one with that ID and role. Please check the ID.")
+
+
+@app.get("/tickets")
+def list_tickets(role: str, user_id: str) -> dict:
+    """Escalated questions this person may see: a farmer their own, an expert those assigned to
+    them, a field officer those of their district's farmers or assigned to them."""
+    from kisanvaani import accounts
+    role, user_id = _who(role, user_id)
+    try:
+        return {"tickets": accounts.tickets(role, user_id)}
+    except accounts.NotFound:
+        raise HTTPException(404, "No one with that ID and role.")
+
+
+@app.get("/officer/farmers")
+def officer_farmers(staff_id: str) -> dict:
+    """A field officer's own district's farmers (no phone numbers). Nobody else may list farmers."""
+    from kisanvaani import accounts
+    _, staff_id = _who("field_officer", staff_id)
+    try:
+        return {"farmers": accounts.district_farmers(staff_id)}
+    except accounts.NotFound:
+        raise HTTPException(403, "Only a field officer can list the farmers of their district.")
+
+
+# ---- Weather and market screens: read-only feed and table data (kisanvaani/dashboard.py) -----------
+
+@app.get("/weather")
+def weather_forecast(district: str) -> dict:
+    """The district's forecast, its freshness, and each day's spraying check. No LLM."""
+    from kisanvaani import dashboard
+    from kisanvaani.feeds import FeedError
+    try:
+        return dashboard.weather(district)
+    except (FeedError, FileNotFoundError):
+        raise HTTPException(404, f"No weather forecast for {district}. Forecasts exist for: "
+                                 f"{', '.join(dashboard.districts())}.")
+
+
+@app.get("/weather/districts")
+def weather_districts() -> dict:
+    from kisanvaani import dashboard
+    return {"districts": dashboard.districts()}
+
+
+@app.get("/market/prices")
+def market_prices(commodity: str | None = None, mandi: str | None = None) -> dict:
+    """Latest mandi price per mandi and commodity (public data), each marked current or old."""
+    from kisanvaani import dashboard
+    return dashboard.prices(commodity, mandi)

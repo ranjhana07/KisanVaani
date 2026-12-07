@@ -154,6 +154,21 @@ for _table in (DISTRICTS, PLACES, MANDIS):
             if _spelling not in _entry["aliases"]:
                 _entry["aliases"].append(_spelling)
 
+# Telugu and Tamil display names, so a Telugu or Tamil answer names the crop and place in its own script
+# (display() falls back to the English key). Places: the first spelling in that script above.
+CROP_NAMES = {"soybean": ("సోయాబీన్", "சோயாபீன்"), "onion": ("ఉల్లిపాయ", "வெங்காயம்"), "cotton": ("పత్తి", "பருத்தி"),
+              "paddy": ("వరి", "நெல்"), "wheat": ("గోధుమ", "கோதுமை"), "gram": ("శనగ", "கொண்டைக்கடலை"),
+              "chilli": ("మిర్చి", "மிளகாய்"), "turmeric": ("పసుపు", "மஞ்சள்"), "groundnut": ("వేరుశనగ", "நிலக்கடலை")}
+for _name, (_te, _ta) in CROP_NAMES.items():
+    COMMODITIES[_name].setdefault("te", _te)
+    COMMODITIES[_name].setdefault("ta", _ta)
+for _table in (DISTRICTS, PLACES, MANDIS):
+    for _name, _entry in _table.items():
+        for _lang, (_lo, _hi) in (("te", ("ఀ", "౿")), ("ta", ("஀", "௿"))):
+            _native = next((a for a in SPELLINGS.get(_name, []) if _lo <= a[0] <= _hi), None)
+            if _native:
+                _entry.setdefault(_lang, _native)
+
 
 PLACE_TABLES = (DISTRICTS, PLACES, MANDIS, STATES)
 

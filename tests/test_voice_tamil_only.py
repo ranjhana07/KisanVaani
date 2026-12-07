@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 import requests
 from fastapi.testclient import TestClient
-from streamlit.testing.v1 import AppTest
 
 from backend.main import app
 from kisanvaani import speech, tts
@@ -14,7 +13,8 @@ from kisanvaani.config import Settings, get_settings
 from tests.test_speech import wav
 
 client = TestClient(app)
-APP = str(Path(__file__).resolve().parent.parent / "frontend" / "app.py")
+from tests.frontend_helpers import T, app, chat, record  # noqa: E402
+
 
 
 @pytest.fixture
@@ -62,27 +62,29 @@ def backend(monkeypatch):
                  "warnings": []} if path == "transcribe" else {"answer": "ok", "sources": []})
         return SimpleNamespace(ok=True, status_code=200, json=lambda: body, text="",
                                headers={"content-type": "application/json"})
-    monkeypatch.setattr(requests, "get", lambda url, **kw: SimpleNamespace(json=lambda: {"status": "ok"}))
+    monkeypatch.setattr(requests, "get", lambda url, **kw: SimpleNamespace(ok=True, json=lambda: {"status": "ok"}))
     monkeypatch.setattr(requests, "post", post)
     return calls
 
 
-def test_speak_tab_records_tamil_whatever_the_page_language(tamil_only, backend):
-    at = AppTest.from_file(APP, default_timeout=30).run()  # page language English
-    assert any("Tamil only for now" in c.value for c in at.caption)
-    at.audio_input[0].upload("q.wav", b"RIFF-fake").run()
+def test_voice_records_only_in_a_voice_language(tamil_only, backend):
+    at = app().run()  # page language English: voice is off for it
+    assert any("not switched on for English" in i.value for i in at.info)
+    assert not at.chat_input[0].proto.accept_audio and not at.chat_input[0].proto.accept_file  # no mic, no attach
+    at.selectbox[0].select("தமிழ் (Tamil)").run()  # never a silent switch to Tamil: the farmer picks it
+    assert any(T["ta"]["ta_only"] in c.value for c in at.caption) and at.chat_input[0].proto.accept_audio
+    record(at, b"RIFF-fake")
     assert backend == [("transcribe", {"language": "ta"})]
     assert at.selectbox[-1].value == "தமிழ் (Tamil)"  # answered in Tamil, so it can be read out
 
 
 def test_read_aloud_only_requested_for_tamil(tamil_only, backend):
-    at = AppTest.from_file(APP, default_timeout=30).run()
+    at = app().run()
     assert "Tamil answers only" in at.checkbox[0].label
     at.checkbox[0].check().run()
-    at.text_area[0].input("Indore soybean price?")
-    at.button[0].click().run()
+    chat(at, "Indore soybean price?")
     assert "speak" not in backend[-1][1]  # English question: no audio requested
     at.selectbox[0].select("தமிழ் (Tamil)").run()
-    at.text_area[0].input("தஞ்சாவூர் நெல் விலை")
-    at.button[0].click().run()
+    assert at.checkbox[0].value  # the read-aloud choice is kept when the language changes
+    chat(at, "தஞ்சாவூர் நெல் விலை")
     assert backend[-1][1]["speak"] is True

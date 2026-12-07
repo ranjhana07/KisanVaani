@@ -14,6 +14,7 @@ COPY requirements/frontend.txt requirements/frontend.txt
 RUN pip install --no-cache-dir -r requirements/frontend.txt
 
 COPY frontend/ frontend/
+COPY .streamlit/ .streamlit/
 
 RUN useradd --create-home --uid 10001 kisan
 USER kisan

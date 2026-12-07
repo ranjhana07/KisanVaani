@@ -70,7 +70,10 @@ def build_index(chunks: list[Chunk] | None = None) -> int:
         metadatas=[c.metadata for c in chunks],
         embeddings=embed(docs_for_embedding, "passage"),
     )
-    return col.count()
+    count = col.count()
+    from kisanvaani import question_bank
+    question_bank.build_index(client)  # questions farmers could ask, linked to these chunks (if built)
+    return count
 
 
 def with_place_names(query: str) -> str:
@@ -87,40 +90,90 @@ def named_states(query: str) -> set[str]:
     return {n for n in places_in(query) if n in STATES}
 
 
+def _hit(doc: str, md: dict, score: float | None) -> dict:
+    return {
+        "text": doc,
+        "score": None if score is None else round(score, 4),
+        "doc_id": md["doc_id"],
+        "title": md["title"],
+        "section": md["section"],
+        "path": md["path"],
+        "language": md["language"],
+        "version": md["version"],
+        "effective_from": md["effective_from"],
+        "is_current": md["is_current"],
+        "extraction": md["extraction"],
+        "crop": md.get("crop", ""),
+        "domain": md.get("domain", ""),
+        "state": md.get("state", ""),
+        "citation": f"{md['title']} (v{md['version']}, {md['path']}), section: {md['section']}",
+    }
+
+
+RRF_K = 60  # reciprocal rank fusion: score = sum over result lists of 1 / (RRF_K + rank)
+# The bank's vote counts twice a search list. Tuned on scripts/retrieval_benchmark.py (hit@1 of 40):
+# weight 1 -> 36, 2 -> 39, 3 -> 38, 5 -> 37. Also searching with the matched bank questions' text made it
+# worse (39 -> 30 at weight 2): that text pulls toward documents in its own script, as the farmer's does.
+BANK_WEIGHT = 2.0
+
+
 def search(query: str, k: int = 5, include_superseded: bool = False,
-           where: dict | None = None) -> list[dict]:
+           where: dict | None = None, multi: bool = True) -> list[dict]:
     """Semantic search. `where` is an extra Chroma metadata filter (e.g. {"crop": "cotton"}),
-    combined with the current-documents filter unless include_superseded=True."""
+    combined with the current-documents filter unless include_superseded=True.
+
+    Multi-query (always on in the app): the question is searched in several phrasings
+    (kisanvaani/question_bank.py: as asked, and with local terms in English), the closest questions
+    in the question bank vote for the sections they were written for, and the lists are fused, so the section that the different ways
+    of asking agree on ranks first. multi=False (only for scripts/retrieval_benchmark.py's comparison):
+    one search with the question as asked."""
     col = get_collection()
     states = named_states(query)
     query = with_place_names(query)
     filters = ([] if include_superseded else [{"is_current": True}]) + ([where] if where else [])
     where = None if not filters else filters[0] if len(filters) == 1 else {"$and": filters}
     n = k * 10 if states else k  # extra candidates, since other states' documents are dropped below
-    res = col.query(query_embeddings=embed([query], "query"), n_results=n, where=where,
+
+    if not multi:
+        res = col.query(query_embeddings=embed([query], "query"), n_results=n, where=where,
+                        include=["documents", "metadatas", "distances"])
+        hits = [_hit(d, m, 1 - s) for d, m, s in zip(res["documents"][0], res["metadatas"][0], res["distances"][0])]
+        return _in_states(hits, states)[:k]
+
+    from kisanvaani import question_bank
+    queries = question_bank.variants(query)
+    vectors = embed(queries, "query")
+    bank = [b for b in question_bank.similar(vectors[0]) if question_bank.same_crops(b["question"], query)]
+    n = max(n, k * 3)
+    res = col.query(query_embeddings=vectors, n_results=n, where=where,
                     include=["documents", "metadatas", "distances"])
-    hits = []
-    for doc, md, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
-        hits.append({
-            "text": doc,
-            "score": round(1 - dist, 4),
-            "doc_id": md["doc_id"],
-            "title": md["title"],
-            "section": md["section"],
-            "path": md["path"],
-            "language": md["language"],
-            "version": md["version"],
-            "effective_from": md["effective_from"],
-            "is_current": md["is_current"],
-            "extraction": md["extraction"],
-            "crop": md.get("crop", ""),
-            "domain": md.get("domain", ""),
-            "state": md.get("state", ""),
-            "citation": f"{md['title']} (v{md['version']}, {md['path']}), section: {md['section']}",
-        })
-    if states:  # the question names a place: keep documents for its state or for all states
-        hits = [h for h in hits if not h["state"] or h["state"] == "ALL" or states & set(h["state"].split("|"))]
-    return hits[:k]
+    records: dict[str, tuple[str, dict]] = {}
+    best: dict[str, float] = {}
+    fused: dict[str, float] = {}
+    for ids, docs, mds, dists in zip(res["ids"], res["documents"], res["metadatas"], res["distances"]):
+        for rank, (cid, doc, md, dist) in enumerate(zip(ids, docs, mds, dists)):
+            records[cid] = (doc, md)
+            best[cid] = max(best.get(cid, -1.0), 1 - dist)
+            fused[cid] = fused.get(cid, 0.0) + 1 / (RRF_K + rank)
+    # the sections the matched bank questions were written for: one more ranked list
+    voted = list(dict.fromkeys(b["chunk_id"] for b in bank))
+    if voted:
+        got = col.get(ids=voted, where=where, include=["documents", "metadatas"])  # same filters apply
+        allowed = set(got["ids"])
+        for cid, doc, md in zip(got["ids"], got["documents"], got["metadatas"]):
+            records.setdefault(cid, (doc, md))
+        for rank, cid in enumerate(c for c in voted if c in allowed):
+            fused[cid] = fused.get(cid, 0.0) + BANK_WEIGHT / (RRF_K + rank)
+    order = sorted(fused, key=lambda c: (-fused[c], -best.get(c, 0.0)))
+    hits = [_hit(*records[c], best.get(c)) for c in order]
+    return _in_states(hits, states)[:k]
+
+
+def _in_states(hits: list[dict], states: set[str]) -> list[dict]:
+    """The question names a place: keep documents for its state or for all states."""
+    if not states:
+        return hits
+    return [h for h in hits if not h["state"] or h["state"] == "ALL" or states & set(h["state"].split("|"))]
 
 
 def index_count() -> int:

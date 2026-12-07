@@ -4,14 +4,20 @@ The MMS Tamil voice has no usable digits or symbols, so tts.py used to turn "80%
 read by the English voice in the middle of a Tamil sentence. Here the same things become Tamil words:
 "80%" -> "எண்பது சதவீதம்", "14 மி.மீ" -> "பதினான்கு மில்லிமீட்டர்", "16.1" -> "பதினாறு புள்ளி ஒன்று".
 
-Used only for speech (tts.synthesize, Tamil answers); the text on screen is not changed. Codes that mix
-letters and digits (order IDs, ticket numbers, "5 SG") and Latin product names are left for tts.normalize.
-The number words use the everyday spoken joining form ("இருபத்தி ஏழு"), written by the AI for this
-project: a native speaker should check them.
+IDs, acronyms and English words become Tamil too, so nothing goes to the English voice:
+"O90001" -> "ஓ ஒன்பது பூஜ்ஜியம் பூஜ்ஜியம் பூஜ்ஜியம் ஒன்று", "DAP" -> "டி ஏ பி", "cotton" -> "பருத்தி",
+"Tebucarb" -> "டெபுகார்ப்" (spelled by sound: hindi_speech.latin_word, then into Tamil letters).
+
+Used only for speech (tts.synthesize, Tamil answers); the text on screen is not changed.
+The number words use the everyday spoken joining form ("இருபத்தி ஏழு"). All word lists were written by
+the AI for this project: a native speaker should check them.
 """
 from __future__ import annotations
 
 import re
+import unicodedata
+
+from kisanvaani.hindi_speech import latin_word
 
 ONES = ["பூஜ்ஜியம்", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது"]
 TEENS = ["பத்து", "பதினொன்று", "பன்னிரண்டு", "பதின்மூன்று", "பதினான்கு", "பதினைந்து", "பதினாறு", "பதினேழு",
@@ -77,7 +83,7 @@ def _date(m: re.Match) -> str:
     year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
     if not (1 <= month <= 12 and 1 <= day <= 31):
         return m.group(0)
-    return f" {MONTHS[month - 1]} {number(day)}, {number(year)} "
+    return f" {MONTHS[month - 1]} {number(day)} {number(year)} "  # no comma: one phrase, no pause
 
 
 def _time(m: re.Match) -> str:
@@ -111,15 +117,64 @@ _UNITS = [
 ]
 
 
+# ---- Latin text -> Tamil ----------------------------------------------------------------------
+
+LETTERS = {"a": "ஏ", "b": "பி", "c": "சி", "d": "டி", "e": "ஈ", "f": "எப்", "g": "ஜி", "h": "ஹெச்", "i": "ஐ",
+           "j": "ஜே", "k": "கே", "l": "எல்", "m": "எம்", "n": "என்", "o": "ஓ", "p": "பி", "q": "க்யூ", "r": "ஆர்",
+           "s": "எஸ்", "t": "டி", "u": "யூ", "v": "வி", "w": "டபிள்யூ", "x": "எக்ஸ்", "y": "வை", "z": "இசட்"}
+# English words in answers, as Tamil says them; anything else is spelled by sound
+WORDS = {"order": "ஆர்டர்", "orders": "ஆர்டர்கள்", "member": "மெம்பர்", "credit": "கிரெடிட்", "bag": "பை",
+         "bags": "பைகள்", "on": "ஆன்", "of": "ஆப்", "and": "அண்ட்", "the": "த", "for": "பார்", "to": "டு",
+         "in": "இன்", "at": "அட்", "kg": "கிலோ", "rs": "ரூபாய்", "kisanvaani": "கிசான் வாணி",
+         "expert": "எக்ஸ்பர்ட்", "cold": "கோல்ட்", "storage": "ஸ்டோரேஜ்", "store": "ஸ்டோர்",
+         "warehouse": "வேர்ஹவுஸ்", "godown": "கோடவுன்", "urea": "யூரியா", "spray": "ஸ்ப்ரே", "payment": "பேமெண்ட்",
+         "pending": "பெண்டிங்", "loan": "லோன்", "kcc": "கே சி சி", "upi": "யூ பி ஐ", "mandi": "மண்டி",
+         "office": "ஆபீஸ்", "officer": "ஆபீசர்", "ticket": "டிக்கெட்", "drip": "டிரிப்", "subsidy": "மானியம்",
+         # crop names that templates fill in English
+         "paddy": "நெல்", "rice": "அரிசி", "cotton": "பருத்தி", "turmeric": "மஞ்சள்", "banana": "வாழை",
+         "sugarcane": "கரும்பு", "onion": "வெங்காயம்", "tomato": "தக்காளி", "chilli": "மிளகாய்", "chili": "மிளகாய்",
+         "maize": "மக்காச்சோளம்", "groundnut": "நிலக்கடலை", "wheat": "கோதுமை", "soybean": "சோயாபீன்"}
+
+
+def fit(text: str) -> str:
+    """Letters the Tamil voice lacks -> the nearest ones it has: ஃ (ஃப = f) is dropped, ஔ -> அவு,
+    ஶ -> ஷ; zero-width joiners go."""
+    t = unicodedata.normalize("NFC", text)
+    for a, b in (("ஃ", ""), ("ஔ", "அவு"), ("ஶ", "ஷ"), ("‌", ""), ("‍", "")):
+        t = t.replace(a, b)
+    return t
+
+
+def _latin(m: re.Match) -> str:
+    from kisanvaani.tts import from_devanagari
+    token = m.group(0)
+    if token.lower() in WORDS:
+        return WORDS[token.lower()]
+    if token.isupper() and len(token) <= 5:  # acronyms and formulation codes: DAP, EC, SG
+        return " ".join(LETTERS[c] for c in token.lower())
+    word = from_devanagari(latin_word(token), "ta")
+    # Tamil does not start a word with two consonants: a vowel goes between, as in கிரெடிட் (credit)
+    word = re.sub(r"^([கசடதபமநஜஹ])்([ரல])", r"\1ி\2", word)
+    return re.sub(r"^([கசடதப])்வ", r"\1ுவ", word)
+
+
+def _code(m: re.Match) -> str:
+    """IDs that mix letters and digits (O90001, ESC-7DBF12AB): one character at a time."""
+    return " " + " ".join(ONES[int(c)] if c.isdigit() else LETTERS[c.lower()] for c in m.group(0)
+                          if c.isalnum()) + " "
+
+
 def words(text: str) -> str:
-    """Numbers, units, dates and times in `text` -> Tamil words. Anything else is returned as it is."""
+    """Everything in `text` that the Tamil voice cannot read -> Tamil words in Tamil script."""
+    t = re.sub(r"https?://\S+", " ", text)  # links and citation tags are not read out (as in tts.normalize)
+    t = re.sub(r"\[(?:[SDC]\d+|[^\]]{0,40}\d[^\]]{0,40})\]", " ", t)
     t = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?",
-               lambda m: _date(m) + _time(re.match(r"(\d+):(\d+)", f"{m.group(4)}:{m.group(5)}")), text)
+               lambda m: _date(m) + _time(re.match(r"(\d+):(\d+)", f"{m.group(4)}:{m.group(5)}")), t)
     t = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", _date, t)
     t = re.sub(r"(?<![\d:.])(\d{1,2}):(\d{2})(?![\d:])", _time, t)
+    t = re.sub(r"\b[A-Za-z]+(?:-?[A-Za-z]*\d[A-Za-z\d]*)+\b", _code, t)  # O90001, ESC-7DBF12AB
     for pattern, replacement in _UNITS:
         t = re.sub(pattern, replacement, t)
-    # plain numbers only: digits glued to Latin letters are codes (O00012, ESC-7DBF), read by tts.normalize
-    t = re.sub(r"(?<![A-Za-z\d.,])(\d+(?:,\d+)*)(?:\.(\d+))?(?![A-Za-z\d])",
-               lambda m: decimal(m.group(1), m.group(2)), t)
-    return re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"(?<![\d.,])(\d+(?:,\d+)*)(?:\.(\d+))?(?![\d])", lambda m: " " + decimal(m.group(1), m.group(2)) + " ", t)
+    t = re.sub(r"[A-Za-z]+", _latin, t)
+    return fit(re.sub(r"[ \t]+", " ", t))

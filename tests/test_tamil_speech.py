@@ -38,15 +38,22 @@ def test_every_number_uses_only_letters_the_tamil_voice_has():
     ("காற்று 8 கி.மீ/மணி.", "காற்று மணிக்கு எட்டு கிலோமீட்டர்."),
     ("விலை ₹2,290", "விலை இரண்டாயிரத்து இருநூற்றி தொண்ணூறு ரூபாய்"),
     ("ஏக்கருக்கு 80 g, நீர் 200 l", "ஏக்கருக்கு எண்பது கிராம், நீர் இருநூறு லிட்டர்"),
-    ("2026-12-09 அன்று", "டிசம்பர் ஒன்பது, இரண்டாயிரத்து இருபத்தி ஆறு அன்று"),
+    ("2026-12-09 அன்று", "டிசம்பர் ஒன்பது இரண்டாயிரத்து இருபத்தி ஆறு அன்று"),
     ("காலை 9:30 மணிக்கு", "காலை ஒன்பது மணி முப்பது நிமிடம் மணிக்கு")])
 def test_units_dates_and_times(text, expected):
     assert tamil_speech.words(text).strip() == expected
 
 
-@pytest.mark.parametrize("text", ["ஆர்டர் O00012", "டிக்கெட் ESC-7DBFBD05", "நாளை மழை வருமா"])
-def test_codes_and_plain_text_are_left_alone(text):
-    assert tamil_speech.words(text) == text
+def test_plain_tamil_text_is_left_alone():
+    assert tamil_speech.words("நாளை மழை வருமா") == "நாளை மழை வருமா"
+
+
+@pytest.mark.parametrize("text, spoken", [
+    ("ஆர்டர் O00012", "ஆர்டர் ஓ பூஜ்ஜியம் பூஜ்ஜியம் பூஜ்ஜியம் ஒன்று இரண்டு"),
+    ("டிக்கெட் ESC-7DBFBD05", "டிக்கெட் ஈ எஸ் சி ஏழு டி பி எப் பி டி பூஜ்ஜியம் ஐந்து"),
+])
+def test_codes_are_read_one_character_at_a_time_in_tamil(text, spoken):
+    assert " ".join(tamil_speech.words(text).split()) == spoken
 
 
 def _spoken(text, lang):

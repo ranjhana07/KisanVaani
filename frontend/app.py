@@ -1,180 +1,68 @@
-"""KisanVaani frontend - interim checkpoint (4 Dec 2026).
+"""KisanVaani frontend (Streamlit): a farmer app and a staff dashboard on the existing FastAPI backend.
 
-Language selection + farmer question input. Submitting shows the backend's
-document retrieval results with sources. No answers are generated yet.
+  Sign in       language cards, then role + ID (/login). Phone + OTP is shown as not available yet.
+  Farmer app    top bar; Home · Assistant · Market · My Records · Profile (a tab bar on phones, a
+                side rail on wide screens), plus the
+                service screens: Crop Health, Spraying, Weather, Finance, Schemes, Orders & Supply.
+  Staff         field officers and experts get a sidebar dashboard: overview, case queue, case
+                details, farmer records (officers), ask, profile.
+
+Screens live in frontend/kv_ui/screens/, shared pieces in kv_ui/components.py, every backend call
+in kv_ui/api.py, interface text in kv_ui/i18n.py (six languages), the look in kv_ui/style.css.
+The backend decides what each person may see; the app holds no secrets.
 
 Run:  streamlit run frontend/app.py
 """
-import base64
-import hashlib
-import os
+import sys
+from pathlib import Path
 
-import requests
 import streamlit as st
-from dotenv import load_dotenv
 
-load_dotenv()
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
-# Languages with voice (speech input and read-aloud answers); Tamil only for now (same setting as the backend).
-VOICE_ON = [x.strip() for x in os.getenv("VOICE_LANGUAGES", "ta").split(",") if x.strip()]
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # so `kv_ui` imports under `streamlit run` and in tests
 
-LANGUAGES = {
-    "English": "en",
-    "हिन्दी (Hindi)": "hi",
-    "मराठी (Marathi)": "mr",
-    "తెలుగు (Telugu)": "te",
-    "தமிழ் (Tamil)": "ta",
-    "Hinglish (Hindi + English)": "hi-en",
+try:  # local runs read BACKEND_URL / VOICE_LANGUAGES from .env; the container gets them as env vars
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+from kv_ui import api  # noqa: E402
+from kv_ui.components import bottom_nav, shell, top_bar  # noqa: E402
+from kv_ui.screens import (assistant, crop_health, home, login, market, profile, records, services,  # noqa: E402
+                           staff, weather)
+
+st.set_page_config(page_title="KisanVaani", page_icon="🌾", layout="wide", initial_sidebar_state="auto")
+st.markdown(f"<style>{(HERE / 'kv_ui' / 'style.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
+if "backend_status" not in st.session_state:
+    h = api.health()
+    st.session_state["backend_status"] = h.get("status") if isinstance(h, dict) else None
+user = st.session_state.get("user")
+staff_user = bool(user) and user["role"] in ("field_officer", "expert")
+if st.session_state["backend_status"] is None:  # staff see it in their sidebar; others at the top
+    (st.sidebar if staff_user else st).error(f"Backend not reachable at {api.BACKEND_URL}. "
+                                             "Start it, then refresh this page.")
+elif staff_user:
+    st.sidebar.caption(f"Backend: {st.session_state['backend_status']}")
+
+if not user:
+    shell("login")
+    login.render()
+    st.stop()
+
+if staff_user:
+    shell("staff")
+    staff.render()
+    st.stop()
+
+FARMER_SCREENS = {
+    "home": home.render, "assistant": assistant.render, "market": market.render, "records": records.render,
+    "profile": profile.render, "crop_health": crop_health.render, "weather": weather.render,
+    "finance": services.finance, "schemes": services.schemes, "supply_chain": services.supply_chain,
+    "spraying": services.spraying,
 }
-
-st.set_page_config(page_title="KisanVaani", page_icon="🌾", layout="centered")
-st.title("🌾 KisanVaani")
-st.caption("Interim checkpoint: mandi prices and order status are answered from the tables; "
-           "other topics have document search only.")
-
-try:
-    # First /health after backend start-up loads ChromaDB, so allow time.
-    health = requests.get(f"{BACKEND_URL}/health", timeout=30).json()
-    st.sidebar.write("Backend:", health.get("status"))
-except requests.RequestException:
-    health = None
-    st.sidebar.error(f"Backend not reachable at {BACKEND_URL}. Start it, then refresh this page.")
-
-language_label = st.selectbox("Language / भाषा", list(LANGUAGES))
-# Stand-in for login (next checkpoint): needed only for "my order" questions.
-farmer_id = st.text_input("Farmer ID (for your own orders)", placeholder="e.g. F0001", max_chars=5).strip().upper()
-speak = st.checkbox("🔊 Read the answer aloud" + (" (Tamil answers only, for now)" if VOICE_ON == ["ta"] else ""))
-type_tab, speak_tab = st.tabs(["⌨️ Type", "🎤 Speak"])
-with type_tab:
-    with st.form("ask"):
-        question = st.text_area("Your question", max_chars=500,
-                                placeholder="e.g. इंदौर मंडी में आज सोयाबीन का भाव क्या है?")
-        col1, col2 = st.columns(2)
-        ask_clicked = col1.form_submit_button("Ask (prices / my orders)")
-        search_clicked = col2.form_submit_button("Search documents")
-
-
-def _post(path: str, payload: dict):
-    try:
-        # The first call after start-up loads ChromaDB / the embedding model.
-        return requests.post(f"{BACKEND_URL}{path}", json=payload, timeout=120)
-    except requests.RequestException:
-        st.error(f"Backend not reachable at {BACKEND_URL}. Is uvicorn running?")
-        st.stop()
-
-
-def _show_answer(r) -> None:
-    if r.ok:
-        data = r.json()
-        st.success(data["answer"].replace("\n", "  \n"))
-        if data["sources"]:
-            st.caption("Sources: " + "; ".join(
-                ", ".join(f"{k}={v}" for k, v in s.items()) for s in data["sources"]))
-        if audio := data.get("audio"):
-            st.audio(base64.b64decode(audio["base64"]), format=audio["mime_type"])
-            if "english_voice" in audio["warnings"]:
-                st.caption("🔊 Read in English: this answer's text is in English.")
-            if "audio_truncated" in audio["warnings"]:
-                st.caption("🔊 Only the first part of the answer is read out.")
-        elif err := data.get("audio_error"):
-            st.caption(f"🔇 {err['message']}")
-    else:
-        st.error(f"Ask failed ({r.status_code}): {r.text[:200]}")
-
-
-def _ask(payload: dict) -> None:
-    if speak and {"hi-en": "hi"}.get(payload["language"], payload["language"]) in VOICE_ON:
-        payload["speak"] = True
-    _show_answer(_post("/ask", payload))
-
-
-with type_tab:
-    if (ask_clicked or search_clicked) and len(question.strip()) < 2:
-        st.warning("Please type a question.")
-    elif ask_clicked:
-        payload = {"question": question.strip(), "language": LANGUAGES[language_label]}
-        if farmer_id:
-            payload["farmer_id"] = farmer_id
-        _ask(payload)
-    elif search_clicked:
-        r = _post("/search", {"question": question.strip(), "language": LANGUAGES[language_label], "k": 3})
-        if r.ok:
-            data = r.json()
-            st.info(data["note"])
-            for hit in data["results"]:
-                with st.expander(f"{hit['title']} — {hit['section']}  (score {hit['score']})"):
-                    st.write(hit["text"])
-                    st.caption(f"Source: {hit['citation']}")
-        else:
-            st.error(f"Search failed ({r.status_code}): {r.text[:200]}")
-
-
-# ---- Ask by voice: record or upload -> transcript to check and correct -> /ask ----------
-AUDIO_TYPES = ["wav", "mp3", "m4a", "ogg", "oga", "webm", "flac", "aac", "mp4"]
-# Spoken language = the language chosen at the top; Hinglish is heard as Hindi.
-VOICE_LANGUAGES = {"en": "en", "hi": "hi", "mr": "mr", "te": "te", "ta": "ta", "hi-en": "hi"}
-VOICE_NAMES = {"en": "English", "hi": "Hindi", "mr": "Marathi", "te": "Telugu", "ta": "Tamil"}
-WARNINGS = {
-    "quiet_audio": "The recording is quiet. Please check the words carefully.",
-    "distorted_audio": "The recording is distorted. Please check the words carefully.",
-    "low_confidence": "Some words may be wrong. Please read and correct the question.",
-    "transcript_truncated": "The recording was long; only the first 500 characters were kept.",
-}
-
-
-def _transcribe(clip, lang: str) -> None:
-    name = getattr(clip, "name", None) or "recording.wav"
-    try:
-        with st.spinner("Converting speech to text…"):
-            r = requests.post(f"{BACKEND_URL}/transcribe", files={"audio": (name, clip.getvalue())},
-                              data={"language": lang}, timeout=300)  # the first call loads the speech model
-    except requests.RequestException:
-        st.error(f"Backend not reachable at {BACKEND_URL}. Is uvicorn running?")
-        st.stop()
-    body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-    if r.ok:
-        st.session_state["transcript"] = body
-        st.session_state["voice_text"] = body["text"]
-        # answer in the chosen language (Hinglish stays Hinglish), or in the spoken one if voice is off for it
-        st.session_state["voice_lang"] = (language_label if VOICE_LANGUAGES[LANGUAGES[language_label]] == lang
-                                          else next(k for k, v in LANGUAGES.items() if v == lang))
-    else:
-        st.session_state.pop("transcript", None)
-        st.error(body.get("message") or f"Speech to text failed ({r.status_code}).")
-
-
-with speak_tab:
-    voice_lang = VOICE_LANGUAGES[LANGUAGES[language_label]]
-    if voice_lang not in VOICE_ON:  # voice is switched on for fewer languages (Tamil only for now)
-        voice_lang = VOICE_ON[0]
-    st.caption(f"Speak in {VOICE_NAMES[voice_lang]}"
-               + (" (voice works in Tamil only for now)" if VOICE_ON == ["ta"] else "")
-               + ". Press the microphone to start and again to stop.")
-    recorded = st.audio_input("Record your question", key="mic")
-    with st.expander("Upload a recording instead"):
-        uploaded = st.file_uploader("Audio file", type=AUDIO_TYPES)
-    clip = recorded or uploaded
-    if clip is not None:
-        # convert each new recording once, as soon as it is finished
-        digest = hashlib.sha1(clip.getvalue()).hexdigest()
-        if digest != st.session_state.get("clip_digest"):
-            st.session_state["clip_digest"] = digest
-            _transcribe(clip, voice_lang)
-
-    if t := st.session_state.get("transcript"):
-        st.caption(f"Language: {t['language_name']} (as selected)")
-        for c in t.get("corrections", []):
-            st.caption(f"Place name corrected: {c['heard']} → {c['corrected']}")
-        for w in t["warnings"]:
-            st.warning(WARNINGS.get(w, w))
-        st.text_area("Check and correct your question before asking", key="voice_text", max_chars=500)
-        st.selectbox("Answer language", list(LANGUAGES), key="voice_lang")
-        if st.button("Ask this question"):
-            text = st.session_state["voice_text"].strip()
-            if len(text) < 2:
-                st.warning("Please type or record a question.")
-            else:
-                payload = {"question": text, "language": LANGUAGES[st.session_state["voice_lang"]]}
-                if farmer_id:
-                    payload["farmer_id"] = farmer_id
-                _ask(payload)
+shell("farmer")
+top_bar(user)
+FARMER_SCREENS.get(st.session_state.get("screen", "home"), home.render)()
+bottom_nav()

@@ -68,10 +68,12 @@ def test_search_keeps_documents_for_the_named_state(monkeypatch):
     class Col:
         def query(self, query_embeddings, n_results, where, include):
             seen["n"] = n_results
-            return {"documents": [[t for t, _ in rows]], "metadatas": [[md(t, s) for t, s in rows]],
+            return {"ids": [[t for t, _ in rows]], "documents": [[t for t, _ in rows]], "metadatas": [[md(t, s) for t, s in rows]],
                     "distances": [[0.1] * len(rows)]}
     monkeypatch.setattr(vector_store, "get_collection", lambda: Col())
     monkeypatch.setattr(vector_store, "embed", lambda texts, kind: seen.update(q=texts[0]) or [[0.0]])
+    from kisanvaani import question_bank
+    monkeypatch.setattr(question_bank, "similar", lambda vector: [])  # no bank votes: the search lists alone
     hits = vector_store.search("தெலங்கானா நெல் பூச்சி", k=3)
     assert [h["title"] for h in hits] == ["paddy", "kcc"] and seen["n"] == 30 and "(Telangana)" in seen["q"]
     assert [h["title"] for h in vector_store.search("pest control", k=3)] == ["onion", "soy", "paddy"]

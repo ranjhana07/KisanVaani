@@ -40,11 +40,12 @@ MIME = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 # Pauses are added by us, at sentence and clause ends. The voices' own silence (about 0.35 s at each
 # end of every piece, and 0.35-0.6 s at arbitrary places inside long pieces; measured 5 Dec) is removed.
 SENTENCE_PAUSE_S = 0.35
-CLAUSE_PAUSE_S = 0.15      # after a comma, colon or bracket
+CLAUSE_PAUSE_S = 0.25      # after a comma, colon or bracket (7 Dec: a pause at every comma)
 RUN_PAUSE_S = 0.05         # between two voices inside a clause
 EDGE_KEEP_S = 0.02         # silence kept at each end of a piece, so words are not clipped
 INNER_SILENCE_MAX_S = 0.18  # longer silences inside a piece are shortened to this
-MIN_CLAUSE_CHARS = 12      # shorter clauses are spoken together with the next one
+MIN_CLAUSE_CHARS = 3       # only a stray letter or two is joined to the next clause; every
+                           # comma, colon and bracket gets its pause (7 Dec: "doesn't pause at commas")
 
 
 class TTSError(Exception):
@@ -189,7 +190,7 @@ def normalize(text: str) -> str:
     t = re.sub(r"\b[A-Za-z]+\d[A-Za-z\d]*\b", _code, t)
     for pattern, word in _UNITS:
         t = re.sub(pattern, word, t)
-    t = re.sub(r"(\d[\d,]*)(?:\.(\d+))?", _decimal, t)
+    t = re.sub(r"(\d+(?:,\d+)*)(?:\.(\d+))?", _decimal, t)  # a comma only between digits: "5000, rent" keeps its comma
     t = re.sub(r"(?<=\w)-(?=\w)", " ", t)
     return re.sub(r"[ \t]+", " ", t).strip()
 
@@ -294,12 +295,16 @@ def _script(ch: str) -> str | None:
     return None
 
 
+# A sentence ends at . ! ? । ॥ … followed by a space, at a new line, or at a semicolon.
+SENTENCE_END = r"(?<=[.!?।॥…])\s+|\n+|;\s*"
+
+
 def segments(text: str, lang: str) -> list[list[tuple[str, str]]]:
     """Sentences, each a list of (voice language, text run) in reading order: the answer
     language's script -> its voice; Latin -> the English voice; other scripts are not read."""
     native = SCRIPTS.get(lang)
     out = []
-    for sentence in re.split(r"(?<=[.!?।])\s+|\n+|;\s*", text):
+    for sentence in re.split(SENTENCE_END, text):
         runs: list[tuple[str, str]] = []
         current, buf = None, []
         for ch in sentence:
@@ -326,11 +331,12 @@ def chunks(text: str, lang: str) -> list[tuple[list[tuple[str, str]], float]]:
     """What is spoken in one go, with the pause that follows: [(runs, pause seconds)].
 
     A sentence is split at commas, colons, dashes and brackets, so pauses fall where a reader would
-    pause and no piece is long (long pieces get random pauses from the voice). Clauses shorter than
-    MIN_CLAUSE_CHARS are spoken with the next one. `text` is already normalized: no digits are left,
-    so a comma is never inside a number."""
+    pause and no piece is long (long pieces get random pauses from the voice). Only fragments shorter
+    than MIN_CLAUSE_CHARS (a stray letter) are spoken with the next one. `text` is already normalized:
+    no digits are left, so a comma or a decimal point is never inside a number ("29.7" is already
+    "twenty nine point seven"); and a full stop ends a sentence only when a space follows it."""
     out: list[tuple[list[tuple[str, str]], float]] = []
-    for sentence in re.split(r"(?<=[.!?।])\s+|\n+|;\s*", text):
+    for sentence in re.split(SENTENCE_END, text):
         clauses: list[str] = []
         for clause in re.split(r"[,:()\[\]—–]+", sentence):
             if not any(c.isalpha() for c in clause):
@@ -448,7 +454,23 @@ def for_listening(text: str, lang: str) -> str:
     t = re.sub(r"\b\d{4}-\d{2}-\d{2}\b(?!T)", day, t)
     if lang == "ta":
         t = re.sub(r"(இன்று|நாளை|மறுநாள்) அன்று", r"\1", t)  # "நாளை அன்று" -> "நாளை"
+    if lang == "en":
+        t = re.sub(r"\bon (today|tomorrow|day after tomorrow)\b", r"\1", t)  # "on tomorrow" -> "tomorrow"
     return t
+
+
+# A temperature range written with a dash ("18.3–29.7 °C") is one phrase: the dash becomes the
+# language's word for "to", so no clause break (and pause) falls inside it. Only temperatures: other
+# dashes are left as written. Dates and IDs are kept whole by the *_speech converters.
+RANGE_WORD = {"en": "to", "hi": "से", "mr": "ते", "te": "నుండి", "ta": "முதல்"}
+_TEMP_UNIT = r"(?=\s*(?:°|degrees?\b|डिग्री|अंश|డిగ్రీ|டிகிரி))"
+_TEMP_RANGE = re.compile(r"(?<![\d.,-])(\d+(?:\.\d+)?)\s*(?:[–—]|-)\s*(\d+(?:\.\d+)?)" + _TEMP_UNIT)
+
+
+def ranges(text: str, lang: str) -> str:
+    """"18.3–29.7 °C" -> "18.3 to 29.7 °C" (in the answer's language)."""
+    word = RANGE_WORD.get(lang, "to")
+    return _TEMP_RANGE.sub(lambda m: f"{m.group(1)} {word} {m.group(2)}", text)
 
 
 def synthesize(text: str, language: str) -> Speech:
@@ -465,7 +487,7 @@ def synthesize(text: str, language: str) -> Speech:
         cut = text[: s.tts_max_chars]
         text = cut[: max(cut.rfind("\n"), cut.rfind(". "), cut.rfind("।"), s.tts_max_chars // 2)]
         warnings.append("audio_truncated")
-    spoken = speak_names(for_listening(text, lang), lang)
+    spoken = ranges(speak_names(for_listening(text, lang), lang), lang)
     if lang == "ta":  # numbers, units, dates and times as Tamil words, so the Tamil voice reads them
         from kisanvaani import tamil_speech
         spoken = tamil_speech.words(spoken)
@@ -475,6 +497,12 @@ def synthesize(text: str, language: str) -> Speech:
     elif lang == "mr":  # and for Marathi, fitted to the letters the Marathi voice has
         from kisanvaani import marathi_speech
         spoken = marathi_speech.words(spoken)
+    elif lang == "te":
+        from kisanvaani import telugu_speech
+        spoken = telugu_speech.words(spoken)
+    elif lang == "en":  # acronyms, IDs, times, ordinals; Indian-script words in Latin letters
+        from kisanvaani import english_speech
+        spoken = english_speech.words(spoken)
     parts = chunks(normalize(spoken), lang)
     if not parts:
         raise TTSError("nothing_to_say", "This answer has no words that can be read out.")

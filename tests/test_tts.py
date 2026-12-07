@@ -127,9 +127,10 @@ def test_mp3_failure_falls_back_to_wav(voices, monkeypatch):
     assert sp.format == "wav" and "wav_fallback" in sp.warnings and _wav_info(sp.data)[2] == 16000
 
 
-def test_english_template_text_in_a_telugu_answer_uses_the_english_voice(voices):
-    sp = tts.synthesize("Order O00012 is dispatched.", "te")
-    assert sp.voices == ["en"] and "english_voice" in sp.warnings
+@pytest.mark.parametrize("lang", ["hi", "mr", "te", "ta"])
+def test_english_text_in_an_indian_language_answer_is_read_by_that_language_voice(voices, lang):
+    sp = tts.synthesize("Order O00012 is dispatched.", lang)  # spelled into the answer's script (*_speech.py)
+    assert sp.voices == [lang] and "english_voice" not in sp.warnings
 
 
 @pytest.mark.parametrize("lang", ["fr", "", "xx"])
@@ -289,14 +290,20 @@ def test_chunks_split_at_commas_with_a_short_pause_and_sentences_with_a_longer_o
     text = "நாசிக் வானிலை முன்னறிவிப்பு:\nநாளை: மழை வாய்ப்பு எண்பது சதவீதம், மழை பதினான்கு மில்லிமீட்டர். நாளை தெளிக்க வேண்டாம்"
     parts = [(" ".join(r for _, r in runs), pause) for runs, pause in tts.chunks(text, "ta")]
     assert parts == [("நாசிக் வானிலை முன்னறிவிப்பு", tts.SENTENCE_PAUSE_S),
-                     ("நாளை மழை வாய்ப்பு எண்பது சதவீதம்", tts.CLAUSE_PAUSE_S),   # short "நாளை" joins the next clause
+                     ("நாளை", tts.CLAUSE_PAUSE_S),   # a pause after every colon and comma, short clauses too
+                     ("மழை வாய்ப்பு எண்பது சதவீதம்", tts.CLAUSE_PAUSE_S),
                      ("மழை பதினான்கு மில்லிமீட்டர்", tts.SENTENCE_PAUSE_S),
                      ("நாளை தெளிக்க வேண்டாம்", tts.SENTENCE_PAUSE_S)]
 
 
-def test_chunks_split_at_brackets_join_short_clauses_and_drop_empty_ones():
+def test_chunks_split_at_brackets_and_every_mark_and_drop_empty_ones():
     parts = [" ".join(r for _, r in runs) for runs, _ in tts.chunks("Do not spray today (rule: fifty percent or more), , wait.", "en")]
-    assert parts == ["Do not spray today", "rule fifty percent or more wait"]  # "rule" and "wait" are too short alone
+    assert parts == ["Do not spray today", "rule", "fifty percent or more", "wait"]  # short clauses get their pause too
+
+
+def test_a_stray_letter_is_joined_to_the_next_clause():
+    parts = [" ".join(r for _, r in runs) for runs, _ in tts.chunks("a, then spray today.", "en")]
+    assert parts == ["a then spray today"]
 
 
 def test_tighten_trims_edge_silence_and_shortens_inner_silence():
@@ -315,3 +322,11 @@ def test_tighten_leaves_short_silences_and_handles_empty_or_silent_audio():
     short = np.concatenate([tone, np.zeros(int(0.1 * sr), np.float32), tone])
     assert abs(len(tts.tighten(short)) - len(short)) < 0.03 * sr
     assert len(tts.tighten(np.zeros(0, np.float32))) == 0 and len(tts.tighten(np.zeros(sr, np.float32))) == 0
+
+
+def test_a_comma_after_a_number_is_kept_and_paused_at():
+    """7 Dec: "free of 5000, rent Rs 125" was read "five thousand rent" with no pause."""
+    spoken = tts.normalize("free of 5000, rent Rs 125, for onion, min 10 quintals")
+    assert "five thousand ," in spoken and tts.normalize("price 4,850 now") == "price four thousand eight hundred fifty now"
+    parts = [" ".join(r for _, r in runs) for runs, _ in tts.chunks(spoken, "en")]
+    assert parts == ["free of five thousand", "rent rupees one hundred twenty five", "for onion", "min ten quintal"]

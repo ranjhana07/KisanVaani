@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     data_pack_dir: Path = Path("KisanVaani_Assignment/kisanvaani-data-pack")
     chroma_dir: Path = Path("data/chroma")
     embedding_model: str = "intfloat/multilingual-e5-small"
+    # Multi-query retrieval (always on): questions farmers could ask, per knowledge section.
+    question_bank_file: Path = Path("data/question_bank.json")  # scripts/build_question_bank.py
     tesseract_cmd: str = ""
     backend_url: str = "http://localhost:8000"
 
@@ -80,6 +82,10 @@ class Settings(BaseSettings):
     @property
     def chroma_path(self) -> Path:
         return self._abs(self.chroma_dir)
+
+    @property
+    def question_bank_path(self) -> Path:
+        return self._abs(self.question_bank_file)
 
     @property
     def conninfo(self) -> dict:
